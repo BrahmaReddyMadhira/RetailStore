@@ -69,10 +69,17 @@ public static class InfrastructureRegistration
                 throw new InvalidDataException(OrderIntakeMessages.InvalidConsumerPollInterval);
             }
 
+            if (!int.TryParse(configuration["OrderConsumer:MaxConcurrency"] ?? "4", out var maximumConcurrency)
+                || maximumConcurrency <= 0)
+            {
+                throw new InvalidDataException(OrderIntakeMessages.InvalidConsumerConcurrency);
+            }
+
             services.AddHostedService(provider => new OrderMessageConsumer(
                 provider.GetRequiredService<IServiceScopeFactory>(),
                 provider.GetRequiredService<Microsoft.Extensions.Logging.ILogger<OrderMessageConsumer>>(),
-                TimeSpan.FromSeconds(pollSeconds)));
+                TimeSpan.FromSeconds(pollSeconds),
+                maximumConcurrency));
         }
 
         return services;

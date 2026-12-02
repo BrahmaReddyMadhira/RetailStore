@@ -21,8 +21,10 @@ public sealed class OrderIntakeService(
                 OrderIntakeMessages.MessageIdentityRequired, message.Version, now);
         }
 
+        await using var transaction = await repository.BeginTransactionAsync(cancellationToken);
         if (await repository.IsMessageProcessedAsync(message.MessageId, cancellationToken))
         {
+            await transaction.CommitAsync(cancellationToken);
             return new OrderDecision(message.MessageId, message.OrderId, OrderDecisionStatus.Duplicate,
                 OrderIntakeMessages.DuplicateMessage, message.Version, now);
         }
@@ -70,6 +72,7 @@ public sealed class OrderIntakeService(
         };
 
         await repository.SaveDecisionAsync(message, decision, order, updateCurrentOrder, cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
         await eventPublisher.PublishAsync(decision, cancellationToken);
         return decision;
     }

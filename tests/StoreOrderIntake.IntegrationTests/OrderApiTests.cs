@@ -60,6 +60,25 @@ public sealed class OrderApiTests : IClassFixture<OrderApiFactory>
     }
 
     [Fact]
+    public async Task ConcurrentOrderSubmissions_DoNotExceedStoreCapacity()
+    {
+        var messages = Enumerable.Range(1, 12)
+            .Select(index => new OrderMessage(
+                $"concurrent-message-{Guid.NewGuid():N}", "OrderCreated", $"CONCURRENT-{Guid.NewGuid():N}-{index}", 1,
+                DateTimeOffset.Parse("2026-12-07T14:00:00Z"),
+                new OrderPayload("245", "PARCEL", new DateOnly(2026, 12, 8), [new OrderItem("SKU-1", 1)])))
+            .ToArray();
+
+        var responses = await Task.WhenAll(messages.Select(message => _client.PostAsJsonAsync("/orders/messages", message)));
+        var decisions = await Task.WhenAll(responses.Select(response => response.Content.ReadFromJsonAsync<OrderDecision>()));
+
+        responses.Count(response => response.StatusCode == HttpStatusCode.Accepted).ShouldBe(4);
+        responses.Count(response => response.StatusCode == HttpStatusCode.UnprocessableEntity).ShouldBe(8);
+        decisions.Count(decision => decision?.Status == OrderDecisionStatus.Accepted).ShouldBe(4);
+        decisions.Count(decision => decision?.Status == OrderDecisionStatus.Rejected).ShouldBe(8);
+    }
+
+    [Fact]
     public async Task PostingOrders_EnforcesCapacityAndPersistsAcceptedAndRejectedStates()
     {
         var orderIds = Enumerable.Range(1, 4)

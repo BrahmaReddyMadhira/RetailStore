@@ -32,6 +32,7 @@ public static class OrderIntakeMessages
     public const string IncompleteCapacityConfigurationFormat = "Capacity configuration '{0}' must define at least one store and one carrier.";
     public const string InvalidConsumerEnabled = "OrderConsumer:Enabled must be 'true' or 'false'.";
     public const string InvalidConsumerPollInterval = "OrderConsumer:PollSeconds must be a positive integer.";
+    public const string InvalidConsumerConcurrency = "OrderConsumer:MaxConcurrency must be a positive integer.";
     public const string EmptyOrderMessageFileFormat = "Order message file '{0}' contains no JSON array.";
 
     public const string CapacityLookupUnknownStoreLog = "Capacity lookup rejected unknown store {StoreId} for {ShipDate}.";

@@ -1,4 +1,6 @@
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 using StoreOrderIntake.Application.Abstractions;
 using StoreOrderIntake.Domain.Orders;
 
@@ -6,6 +8,30 @@ namespace StoreOrderIntake.Infrastructure.Persistence;
 
 public sealed class StoreOrderRepository(StoreOrderDbContext dbContext) : IOrderRepository
 {
+    public async Task<IOrderRepositoryTransaction> BeginTransactionAsync(CancellationToken cancellationToken)
+    {
+        await dbContext.Database.OpenConnectionAsync(cancellationToken);
+        var connection = (SqliteConnection)dbContext.Database.GetDbConnection();
+        SqliteTransaction? sqliteTransaction = null;
+        try
+        {
+            sqliteTransaction = connection.BeginTransaction(deferred: false);
+            var efTransaction = await dbContext.Database.UseTransactionAsync(sqliteTransaction, cancellationToken)
+                ?? throw new InvalidOperationException("EF Core did not enlist in the SQLite intake transaction.");
+            return new RepositoryTransaction(dbContext, sqliteTransaction, efTransaction);
+        }
+        catch
+        {
+            if (sqliteTransaction is not null)
+            {
+                await sqliteTransaction.DisposeAsync();
+            }
+
+            await dbContext.Database.CloseConnectionAsync();
+            throw;
+        }
+    }
+
     public Task<bool> IsMessageProcessedAsync(string messageId, CancellationToken cancellationToken) =>
         dbContext.ProcessedMessages.AnyAsync(message => message.MessageId == messageId, cancellationToken);
 
@@ -24,7 +50,11 @@ public sealed class StoreOrderRepository(StoreOrderDbContext dbContext) : IOrder
         bool replaceCurrentOrder,
         CancellationToken cancellationToken)
     {
-        await using var transaction = await dbContext.Database.BeginTransactionAsync(cancellationToken);
+        if (dbContext.Database.CurrentTransaction is null)
+        {
+            throw new InvalidOperationException("Order decisions must be saved inside an intake transaction.");
+        }
+
         if (replaceCurrentOrder)
         {
             var current = await dbContext.Orders.FindAsync([order.OrderId], cancellationToken);
@@ -49,6 +79,28 @@ public sealed class StoreOrderRepository(StoreOrderDbContext dbContext) : IOrder
         });
 
         await dbContext.SaveChangesAsync(cancellationToken);
-        await transaction.CommitAsync(cancellationToken);
+    }
+
+    private sealed class RepositoryTransaction(
+        StoreOrderDbContext dbContext,
+        SqliteTransaction sqliteTransaction,
+        IDbContextTransaction efTransaction) : IOrderRepositoryTransaction
+    {
+        private bool _disposed;
+
+        public Task CommitAsync(CancellationToken cancellationToken) => efTransaction.CommitAsync(cancellationToken);
+
+        public async ValueTask DisposeAsync()
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            _disposed = true;
+            await efTransaction.DisposeAsync();
+            await sqliteTransaction.DisposeAsync();
+            await dbContext.Database.CloseConnectionAsync();
+        }
     }
 }

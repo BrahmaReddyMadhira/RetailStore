@@ -9,21 +9,31 @@ namespace StoreOrderIntake.Infrastructure.Messaging;
 public sealed class OrderMessageConsumer(
     IServiceScopeFactory scopeFactory,
     ILogger<OrderMessageConsumer> logger,
-    TimeSpan pollInterval) : BackgroundService
+    TimeSpan pollInterval,
+    int maximumConcurrency) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         do
         {
-            await using var scope = scopeFactory.CreateAsyncScope();
-            var source = scope.ServiceProvider.GetRequiredService<IOrderMessageSource>();
-            var intakeService = scope.ServiceProvider.GetRequiredService<IOrderIntakeService>();
+            await using var sourceScope = scopeFactory.CreateAsyncScope();
+            var source = sourceScope.ServiceProvider.GetRequiredService<IOrderMessageSource>();
             var messages = await source.ReadAsync(stoppingToken);
-            foreach (var message in messages)
+            var orderGroups = messages.GroupBy(message => message.OrderId, StringComparer.OrdinalIgnoreCase);
+            await Parallel.ForEachAsync(orderGroups, new ParallelOptions
             {
-                var decision = await intakeService.ProcessAsync(message, stoppingToken);
-                logger.LogInformation(OrderIntakeMessages.OrderConsumedLog, message.MessageId, decision.Status);
-            }
+                CancellationToken = stoppingToken,
+                MaxDegreeOfParallelism = maximumConcurrency
+            }, async (orderMessages, cancellationToken) =>
+            {
+                await using var messageScope = scopeFactory.CreateAsyncScope();
+                var intakeService = messageScope.ServiceProvider.GetRequiredService<IOrderIntakeService>();
+                foreach (var message in orderMessages)
+                {
+                    var decision = await intakeService.ProcessAsync(message, cancellationToken);
+                    logger.LogInformation(OrderIntakeMessages.OrderConsumedLog, message.MessageId, decision.Status);
+                }
+            });
 
             await Task.Delay(pollInterval, stoppingToken);
         }

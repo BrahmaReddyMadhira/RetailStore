@@ -4,6 +4,7 @@ namespace StoreOrderIntake.Application.Abstractions;
 
 public interface IOrderRepository
 {
+    Task<IOrderRepositoryTransaction> BeginTransactionAsync(CancellationToken cancellationToken);
     Task<bool> IsMessageProcessedAsync(string messageId, CancellationToken cancellationToken);
     Task<StoreOrder?> GetOrderAsync(string orderId, CancellationToken cancellationToken);
     Task<IReadOnlyList<StoreOrder>> GetAcceptedOrdersAsync(string storeId, DateOnly shipDate, CancellationToken cancellationToken);
