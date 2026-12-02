@@ -197,6 +197,9 @@ public sealed class OrderApiTests : IClassFixture<OrderApiFactory>
         rejectedDecision.ShouldNotBeNull();
         rejectedDecision.Status.ShouldBe(OrderDecisionStatus.Rejected);
         rejectedDecision.RejectionCodes.ShouldContain(OrderRejectionCodes.NoItemCapacity);
+        var rejectionReason = rejectedDecision.Reason;
+        rejectionReason.ShouldNotBeNull();
+        rejectionReason.ShouldContain(OrderRejectionCodes.NoItemCapacity);
 
         var capacityAfterRejection = await _client.GetFromJsonAsync<StoreCapacityReadResponse>(capacityUrl);
         capacityAfterRejection.ShouldNotBeNull();
@@ -314,6 +317,7 @@ public sealed class OrderApiTests : IClassFixture<OrderApiFactory>
         rejectionReason.ShouldNotBeNull();
         rejectionReason.ShouldContain("order capacity");
         rejectionReason.ShouldContain("item capacity");
+        rejectionReason.ShouldContain(OrderRejectionCodes.NoItemCapacity);
         rejectionReason.ShouldContain("cutoff");
     }
 

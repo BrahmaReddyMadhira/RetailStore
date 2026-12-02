@@ -162,8 +162,10 @@ public sealed class OrderDecisionTests
         result.MaxItems.ShouldBe(0);
         result.Source.ShouldBe("shut-off");
         result.RejectionCode.ShouldBe(OrderRejectionCodes.StoreShutOff);
-        result.Reason.ShouldContain(OrderRejectionCodes.StoreShutOff);
-        result.Reason.ShouldContain("Ice");
+        var reason = result.Reason;
+        reason.ShouldNotBeNull();
+        reason.ShouldContain(OrderRejectionCodes.StoreShutOff);
+        reason.ShouldContain("Ice");
     }
 
     [Fact]
@@ -202,6 +204,8 @@ public sealed class OrderDecisionTests
         codes.ShouldContain(OrderRejectionCodes.NoOrderCapacity);
         codes.ShouldContain(OrderRejectionCodes.NoItemCapacity);
         codes.ShouldContain(OrderRejectionCodes.PastCutoff);
+        failures.Single(failure => failure.Code == OrderRejectionCodes.NoItemCapacity)
+            .Reason.ShouldContain(OrderRejectionCodes.NoItemCapacity);
     }
 
     [Fact]
