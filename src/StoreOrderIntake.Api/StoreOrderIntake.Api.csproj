@@ -7,6 +7,7 @@
 
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
+    <UserSecretsId>StoreOrderIntake.Api-7e6a14a2-3020-41bd-b690-a9f14247ff42</UserSecretsId>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>

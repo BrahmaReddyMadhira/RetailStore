@@ -33,18 +33,25 @@ public static class InfrastructureRegistration
         services.AddSingleton(capacityConfiguration);
         var dataDirectory = FindDataDirectory();
         var connectionString = configuration.GetConnectionString("Orders")
-            ?? $"Data Source={Path.Combine(dataDirectory, "store-orders.db")}";
-        if (!connectionString.Contains(":memory:", StringComparison.OrdinalIgnoreCase))
+            ?? "Data Source=store-orders.db";
+        var sqliteConnection = new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder(connectionString);
+        if (!string.IsNullOrWhiteSpace(sqliteConnection.DataSource)
+            && !string.Equals(sqliteConnection.DataSource, ":memory:", StringComparison.OrdinalIgnoreCase)
+            && !Path.IsPathRooted(sqliteConnection.DataSource))
         {
-            var dataSource = new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder(connectionString).DataSource;
-            var directory = Path.GetDirectoryName(Path.GetFullPath(dataSource));
+            sqliteConnection.DataSource = Path.GetFullPath(Path.Combine(dataDirectory, sqliteConnection.DataSource));
+        }
+
+        if (!string.Equals(sqliteConnection.DataSource, ":memory:", StringComparison.OrdinalIgnoreCase))
+        {
+            var directory = Path.GetDirectoryName(Path.GetFullPath(sqliteConnection.DataSource));
             if (!string.IsNullOrEmpty(directory))
             {
                 Directory.CreateDirectory(directory);
             }
         }
 
-        services.AddDbContext<StoreOrderDbContext>(options => options.UseSqlite(connectionString));
+        services.AddDbContext<StoreOrderDbContext>(options => options.UseSqlite(sqliteConnection.ToString()));
         services.AddScoped<IOrderRepository, StoreOrderRepository>();
         services.AddSingleton<IOrderEventPublisher, LoggingOrderEventPublisher>();
         services.AddSingleton<IOrderMessageSource>(_ => new JsonOrderMessageSource(

@@ -21,7 +21,7 @@ dotnet test StoreOrderIntake.sln
 dotnet run --project src/StoreOrderIntake.Api
 ```
 
-The API exposes `GET /health`, `POST /orders/messages`, and `GET /orders/{orderId}`. In Development, browse the interactive Swagger UI at `/swagger` (OpenAPI JSON at `/swagger/v1/swagger.json`). The hosted consumer reads the JSON fixture at startup and polls it every 30 seconds; repeated reads are idempotent by message ID. Set `OrderConsumer:Enabled=false` to disable polling. SQLite defaults to `data/store-orders.db`, and EF migrations run at startup. Connection string, JSON paths, and poll interval can be overridden with ASP.NET Core configuration.
+The API exposes `GET /health`, `POST /orders/messages`, and `GET /orders/{orderId}`. In Development, browse the interactive Swagger UI at `/swagger` (OpenAPI JSON at `/swagger/v1/swagger.json`). The hosted consumer reads the JSON fixture at startup and polls it every 30 seconds; repeated reads are idempotent by message ID. Set `OrderConsumer:Enabled=false` to disable polling. SQLite defaults to `data/store-orders.db`, and EF migrations run at startup. The connection string default is in `src/StoreOrderIntake.Api/appsettings.json`; use ASP.NET Core User Secrets for per-developer overrides, for example `dotnet user-secrets set "ConnectionStrings:Orders" "Data Source=store-orders.db" --project src/StoreOrderIntake.Api`. JSON paths and poll interval can also be overridden with ASP.NET Core configuration.
 
 ## Business logic
 
