@@ -181,6 +181,8 @@ public sealed class OrderDecisionTests
 
         failures.Select(failure => failure.Code).ShouldContain(OrderRejectionCodes.NoOrderCapacity);
         failures.Select(failure => failure.Code).ShouldNotContain(OrderRejectionCodes.NoItemCapacity);
+        failures.Single(failure => failure.Code == OrderRejectionCodes.NoOrderCapacity)
+            .Reason.ShouldContain(OrderRejectionCodes.NoOrderCapacity);
     }
 
     [Fact]

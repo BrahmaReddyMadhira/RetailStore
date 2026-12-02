@@ -348,6 +348,9 @@ public sealed class OrderApiTests : IClassFixture<OrderApiFactory>
             if (index == 3)
             {
                 decision.RejectionCodes.ShouldContain(OrderRejectionCodes.NoOrderCapacity);
+                var orderCapacityReason = decision.Reason;
+                orderCapacityReason.ShouldNotBeNull();
+                orderCapacityReason.ShouldContain(OrderRejectionCodes.NoOrderCapacity);
             }
         }
 
@@ -361,6 +364,7 @@ public sealed class OrderApiTests : IClassFixture<OrderApiFactory>
         var rejectionReason = rejectedOrder.RejectionReason;
         rejectionReason.ShouldNotBeNull();
         rejectionReason.ShouldContain("order capacity");
+        rejectionReason.ShouldContain(OrderRejectionCodes.NoOrderCapacity);
         rejectedOrder.RejectionCodes.ShouldContain(OrderRejectionCodes.NoOrderCapacity);
 
         using var scope = _factory.Services.CreateScope();
