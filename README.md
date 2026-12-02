@@ -1,20 +1,23 @@
 ﻿# Store Order Intake
 
-Store Order Intake is a .NET 10 minimal API and background consumer for checking store order messages against capacity and carrier rules. Decisions and processed message IDs are stored in SQLite.
+This project demonstrates how a retailer can evaluate OMS orders against store capacity and carrier rules. It is built with .NET 10 and SQLite, and includes a background consumer, REST API, SSE decision events, Swagger, tests, and a small Blazor dashboard.
 
-## Layout
+## Project map
 
-- `src/StoreOrderIntake.Domain`: order, decision, and configuration models.
-- `src/StoreOrderIntake.Application`: service contracts and order rules.
-- `src/StoreOrderIntake.Infrastructure`: SQLite/EF Core, JSON message source, background consumer, and decision publisher.
-- `src/StoreOrderIntake.Api`: minimal HTTP endpoints and dependency injection.
-- `src/StoreOrderIntake.Dashboard`: Blazor Server dashboard for committed versus configured store capacity.
-- `tests/StoreOrderIntake.UnitTests`: business rule tests.
-- `tests/StoreOrderIntake.IntegrationTests`: API and SQLite persistence tests.
-- `data/capacity-config.json`: store schedules and carrier rules.
-- `data/order-messages.json`: sample event stream.
+| Area | What it contains |
+|---|---|
+| `src/StoreOrderIntake.Domain` | Orders, decisions, rejection codes, and configuration models. |
+| `src/StoreOrderIntake.Application` | Interfaces and the capacity, carrier, and decision rules. |
+| `src/StoreOrderIntake.Infrastructure` | EF Core/SQLite persistence, JSON message input, consumer, and event publishing. |
+| `src/StoreOrderIntake.Api` | Minimal APIs, Swagger, dependency injection, and order/capacity endpoints. |
+| `src/StoreOrderIntake.Dashboard` | Blazor page showing committed and available store capacity. |
+| `tests/StoreOrderIntake.UnitTests` | Fast tests for individual business rules. |
+| `tests/StoreOrderIntake.IntegrationTests` | End-to-end API, database, duplicate, concurrency, and event tests. |
+| `data/capacity-config.json` | Store schedules, overrides, shut-offs, and carrier settings. |
+| `data/order-messages.json` | The sample OMS message stream. |
+| `documentation/business-rules-flowchart.md` | A visual explanation of the order decision flow. |
 
-## Run
+## Running locally
 
 ```powershell
 dotnet restore StoreOrderIntake.sln
@@ -28,15 +31,87 @@ In a second terminal, start the dashboard:
 dotnet run --project src/StoreOrderIntake.Dashboard
 ```
 
-Production-specific settings suppress Information-level logs by setting the default logging threshold to `Warning`; warnings and errors remain enabled. This applies to application logs, ASP.NET Core, EF Core database commands, and dashboard HTTP client logs. Override `Logging:LogLevel` through deployment configuration if a production diagnostic requires a lower threshold.
+The dashboard opens on its local HTTP address, usually `http://localhost:5057`. It defaults to calling the API at `http://localhost:5002/`; change `OrderIntakeApi:BaseUrl` if the API runs elsewhere. Select a store and ship date to see committed orders, committed items, remaining capacity, and the resolved capacity source.
 
-Open the dashboard URL shown by the Blazor app. It defaults to calling the API at `http://localhost:5002/`; override `OrderIntakeApi:BaseUrl` in dashboard configuration when the API uses a different address. The page lets you select a configured store and ship date, and shows committed orders/items against capacity, remaining capacity, source, and refresh time.
+For production, the `appsettings.Production.json` files keep Information-level noise out of logs while preserving warnings and errors. You can override `Logging:LogLevel` through deployment configuration when deeper diagnostics are needed.
+## Requirement or product owner questions
 
-The API exposes `GET /health`, `POST /orders/messages`, `GET /orders/{orderId}`, `GET /stores/{storeId}/capacity/{date}`, and `GET /events/orders`. The capacity endpoint returns a nested `capacity` object (`maxOrders`, `maxItems`), a `source` object (`type`: `BASE`, `OVERRIDE`, or `SHUT_OFF`), nested `committed` and `remaining` counts, and assigned-carrier deadlines as `cutoffLocal`, `cutoffUtc`, `stagingLocal`, and `stagingUtc`. Local deadline timestamps have no offset; UTC values end in `Z`. `/events/orders` is a Server-Sent Events stream; subscribers receive typed `OrderAccepted` payloads (`eventType`, `orderId`, `storeId`, `shipDate`) or `OrderRejected` payloads (`eventType`, `orderId`, `reasons`) after the decision is committed. A duplicate message ID returns its stored decision without publishing a second event. This in-memory channel delivers only to currently connected subscribers and does not replay or durably retain events; production should replace it with a durable broker/outbox. In Development, browse the interactive Swagger UI at `/swagger` (OpenAPI JSON at `/swagger/v1/swagger.json`). Services use the built-in `Microsoft.Extensions.Logging` pipeline and log to the configured ASP.NET Core providers. Unit and API end-to-end tests use Shouldly. The hosted consumer reads the JSON fixture at startup and polls it every 30 seconds; it processes distinct order streams concurrently (bounded by `OrderConsumer:MaxConcurrency`, default 4) while preserving arrival order within each order. SQLite intake decisions acquire an immediate write transaction before reading committed load, serializing duplicate lookup, capacity checks, and persistence. Repeated message IDs return the original persisted decision and do not create another decision record or commitment. The hosted consumer processes distinct order streams concurrently while preserving arrival order within each stream; accepted version checks prevent a late older version from overwriting newer accepted state. Set `OrderConsumer:Enabled=false` to disable polling. SQLite defaults to `data/store-orders.db`, and EF migrations run at startup. The connection string default is in `src/StoreOrderIntake.Api/appsettings.json`; use ASP.NET Core User Secrets for per-developer overrides, for example `dotnet user-secrets set "ConnectionStrings:Orders" "Data Source=store-orders.db" --project src/StoreOrderIntake.Api`. JSON paths and poll interval can also be overridden with ASP.NET Core configuration.
+1.	What decision should OMS receive?
+Which fields and status values should an accepted or rejected response contain? For example, should rejection responses include every applicable reason or just the main reason?
+2.	How do you identify a unique order?
+Should duplicate detection use messageId, orderId, or a combination of order and ship date?
+3.	Can an accepted order be changed or cancelled?
+If OMS updates or cancels an accepted order, should the store’s reserved order and item capacity be released or recalculated?
+4.	What is the response-time requirement?
+How quickly should OMS receive the decision after the order arrives—for example, within 1 second, 5 seconds, or 30 seconds? This will determine the messaging and retry design.
 
-## Business logic
+## API overview
 
-Messages with previously processed IDs are duplicates; a version less than or equal to the latest accepted order version is stale. Rejected messages are recorded for audit, but do not establish or advance an order's authoritative version; this allows a corrected event at the same version to be evaluated. Only accepted orders participate in authoritative version checks. Carrier/store eligibility, blackout dates, and the fulfillment cutoff are checked alongside both capacity dimensions so a rejection reports every applicable failure. Rejection codes are `NO_ORDER_CAPACITY`, `NO_ITEM_CAPACITY`, `CARRIER_UNAVAILABLE`, `PAST_CUTOFF`, and `STORE_SHUT_OFF`; codes are returned by the API and persisted with orders and processed-message audit records. The fulfillment cutoff is pickup-window start minus the fulfillment buffer in store-local time; the staging buffer does not move this cutoff. Capacity uses the latest effective schedule or a date override; a shut-off takes precedence over an override. Accepted orders alone consume capacity, and an update excludes the existing order from its own capacity calculation. Rejected updates are audited without replacing an earlier accepted order.
+| Method | Endpoint | Purpose |
+|---|---|---|
+| `GET` | `/health` | Returns service health status. |
+| `POST` | `/orders/messages` | Submits an OMS order message and returns its accepted, rejected, stale, or duplicate decision. |
+| `GET` | `/orders/{orderId}` | Retrieves the persisted order by order ID. |
+| `GET` | `/stores/{storeId}/capacity/{date}` | Returns resolved capacity, capacity source, committed load, remaining load, and carrier deadlines. |
+| `GET` | `/events/orders` | Opens an SSE stream for `OrderAccepted` and `OrderRejected` decision events. |
+| `GET` | `/swagger` | Browses the interactive Swagger UI in Development. |
+| `GET` | `/swagger/v1/swagger.json` | Returns the OpenAPI document in Development. |
+
+### Capacity response shape
+
+| Response area | Fields | Meaning |
+|---|---|---|
+| `capacity` | `maxOrders`, `maxItems` | Resolved order and item limits for the store and ship date. |
+| `source` | `type`, `effectiveFrom`, `reason` | Origin of the resolved values: `BASE`, `OVERRIDE`, or `SHUT_OFF`, with optional effective date or reason. |
+| `committed` | `orders`, `items` | Accepted order count and accepted item quantity already committed. |
+| `remaining` | `orders`, `items` | Remaining order count and item quantity. |
+| Assigned carriers | `carrier`, `cutoffLocal`, `cutoffUtc`, `stagingLocal`, `stagingUtc` | Each carrier's fulfillment cutoff and staging deadline in local and UTC time. |
+
+Local deadline timestamps have no offset. UTC values end in `Z`.
+
+## Event delivery
+
+| Item | Behavior |
+|---|---|
+| Accepted event | `{ "eventType": "OrderAccepted", "orderId": "...", "storeId": "...", "shipDate": "..." }` |
+| Rejected event | `{ "eventType": "OrderRejected", "orderId": "...", "reasons": ["..."] }` |
+| Event timing | Events are published after the decision is committed. |
+| Duplicate message | The stored decision is returned and no second event is published. |
+| Current implementation | The in-memory bus delivers events only to currently connected SSE subscribers. |
+| Production recommendation | Replace the bus with a durable broker/outbox so disconnected subscribers do not miss events and publication can be coordinated with persistence. |
+
+## Consumer, persistence, and configuration
+
+| Area | Current behavior |
+|---|---|
+| Consumer | Reads `data/order-messages.json` at startup, then polls every 30 seconds. |
+| Concurrency | Processes distinct order streams concurrently, bounded by `OrderConsumer:MaxConcurrency` (default `4`) while preserving arrival order within each order stream. |
+| Version handling | Accepted versions prevent a late older accepted message from overwriting newer order state. |
+| Idempotency | Repeated message IDs return the original persisted decision and create no second decision record or capacity commitment. |
+| Persistence | Uses SQLite and EF Core; migrations run at startup. |
+| Transaction boundary | SQLite intake acquires an immediate write transaction before duplicate lookup, capacity evaluation, and persistence. |
+| Default database | `data/store-orders.db`. |
+| Connection override | Set `ConnectionStrings:Orders`, for example `dotnet user-secrets set "ConnectionStrings:Orders" "Data Source=store-orders.db" --project src/StoreOrderIntake.Api`. |
+| Consumer override | Set `OrderConsumer:Enabled=false` to disable polling; JSON paths and poll interval can also be overridden through ASP.NET Core configuration. |
+| Logging | Uses the built-in `Microsoft.Extensions.Logging` pipeline and ASP.NET Core logging providers. |
+| Tests | Unit and API end-to-end tests use xUnit and Shouldly. |
+
+## How an order is decided
+
+Each message is checked in one place, then one of these outcomes is returned:
+
+- **Accepted:** the complete order fits the store, carrier, and capacity rules.
+- **Rejected:** every applicable failure is reported together.
+- **Duplicate:** the original stored decision is returned without processing the message again.
+- **Stale:** the message is older than or equal to the latest accepted order version.
+
+Capacity is resolved in this order:
+
+1. Use the latest base schedule effective on or before the ship date.
+2. Replace base values with a date-specific override.
+3. If a shut-off exists, set both limits to zero and give it the highest precedence.
+
+Carrier, cutoff, and capacity rules are all evaluated, so a message can include several rejection codes at once: `NO_ORDER_CAPACITY`, `NO_ITEM_CAPACITY`, `CARRIER_UNAVAILABLE`, `PAST_CUTOFF`, and `STORE_SHUT_OFF`. Rejected orders do not consume capacity. A complete visual flow is available in [the business rules flowchart](documentation/business-rules-flowchart.md).
 
 ## Supplied message outcomes
 
@@ -90,9 +165,13 @@ These choices are for the local assignment implementation; the Azure diagram sho
 | SQLite immediate write transaction for intake | Serializes duplicate lookup, capacity evaluation, and persistence so concurrent local consumers cannot overcommit the shared database. | Read-then-write without a transaction was rejected because concurrent requests could both observe available capacity and commit. |
 | Process-local event bus with SSE | Demonstrates accepted/rejected event shapes and allows live local subscribers without a broker dependency. | Logging-only publication was rejected because downstream clients could not consume events; a durable broker/outbox is also intentionally not implemented and is the production alternative because this bus has no replay or cross-process delivery. |
 
-Note on Database:
-chose SQL Lite locally and would use Azure SQL in production because the core domain is capacity allocation with strong consistency requirements. The critical operation is atomically accepting an order and updating committed capacity. Azure SQL provides straightforward transactional guarantees and optimistic concurrency controls. Cosmos DB could work, especially if capacity buckets and orders were colocated in the same logical partition and updated through TransactionalBatch operations,
-## Non Functional Requirements or Performance
+### Database choice
+
+SQLite is used locally because it is simple to run, supports EF Core migrations and transactions, and needs no external database service. Azure SQL is the stronger production choice for this workload because accepting an order and updating committed capacity are tightly coupled operations that need transaction and concurrency guarantees.
+
+Cosmos DB could also work when the store/date capacity bucket and order decisions are partitioned and updated together. It is better suited to a larger, globally distributed design, while Azure SQL is the more direct fit for the transactional model demonstrated here.
+
+## Non-functional requirements and performance
 
 The sizing estimates below assume approximately 280 stores and are expressed for capacity planning. The average TPS values are spread over 24 hours, while peak TPS represents short burst or holiday load and requires queue buffering and autoscaling.
 
@@ -115,7 +194,7 @@ The sizing estimates below assume approximately 280 stores and are expressed for
 
 For peak-ready deployments, select a primary and geographically separate paired region according to Azure regional availability and service support, then combine active-active stateless compute, regional data replication, service-health failover, and retry/dead-letter policies.
 
-## Assumptions & trade-offs
+## Assumptions and trade-offs
 
 - Partial acceptance is not supported: an order is accepted as a whole only when all applicable validation and capacity rules pass; otherwise it is rejected with all applicable reason codes.
 - The latest accepted order version is authoritative. A message at or below that version is stale, so accepted updates supersede earlier accepted state. Rejected messages are auditable but do not advance the authoritative version, allowing a corrected message at the same version to be evaluated.
@@ -129,7 +208,7 @@ For peak-ready deployments, select a primary and geographically separate paired 
 
 ## Build order for a time-boxed assignment
 
-build in this order to prove the hardest business behavior early and leave time for integration verification and documentation:
+This is the order to follow if you only have about four hours. It proves the hardest business behavior early, before spending time on transport or presentation details:
 
 1. **Models** — define the message, order, capacity, and decision contracts before their rules depend on them.
 2. **Capacity resolver** — establish effective schedules, overrides, and shut-off precedence.
@@ -143,8 +222,12 @@ build in this order to prove the hardest business behavior early and leave time 
 10. **Event publisher** — publish the accepted/rejected decision only after persistence, with durable outbox semantics as a production hardening step.
 11. **API** — expose order intake and capacity read routes after the business behavior is usable.
 12. **Integration tests** — verify the end-to-end rules, persistence, duplicate handling, and concurrency through the public surface.
+13. **README** — explain how to run the solution and summarize assumptions, outcomes, architecture, and trade-offs.
 
+This order keeps the working, tested decision path ahead of transport and presentation details. Even if time runs short, the submission still demonstrates the core business behavior clearly.
 
-This order prioritizes a working, tested decision path before transport and deployment details. At each stage, keep a small testable vertical slice so if time expires the submission still demonstrates correct core business behavior.
+The user stories and their test coverage are included in the solution documentation. Open-ended contract and operational choices are also captured in [the Product Owner questions document](documentation/product-owner-questions.md).
 
-Additionally the solution is validated against all the user stories. User stories document is also in the solution.
+## Quick summary
+
+The local solution favors simplicity and correctness: SQLite keeps setup lightweight, EF Core transactions protect capacity updates, and the JSON consumer demonstrates deterministic duplicate, version, and concurrent intake behavior. In Azure, Service Bus, Azure Functions, Azure SQL, and an outbox can replace the local adapters without changing the core rules.

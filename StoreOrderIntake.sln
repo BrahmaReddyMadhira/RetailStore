@@ -1,7 +1,7 @@
 ﻿
 Microsoft Visual Studio Solution File, Format Version 12.00
-# Visual Studio Version 17
-VisualStudioVersion = 17.0.31903.59
+# Visual Studio Version 18
+VisualStudioVersion = 18.13.12412.241 insiders
 MinimumVisualStudioVersion = 10.0.40219.1
 Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "src", "src", "{827E0CD3-B72D-47B6-A68D-7590B98EB39B}"
 EndProject
@@ -28,6 +28,8 @@ Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "data", "data", "{B8A7B3E1-1
 	EndProjectSection
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "StoreOrderIntake.Dashboard", "src\StoreOrderIntake.Dashboard\StoreOrderIntake.Dashboard.csproj", "{D7CD9462-C193-4696-9596-486297CEA985}"
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Documentation", "Documentation", "{85E3A964-4882-4B4A-B9E4-4C8645977568}"
 EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
@@ -135,5 +137,8 @@ Global
 		{DEA71594-FC37-4AF1-B71E-1851CB91475B} = {0AB3BF05-4346-4AA6-1389-037BE0695223}
 		{0CBA86AC-3F03-4895-874C-79E9D3ED2743} = {0AB3BF05-4346-4AA6-1389-037BE0695223}
 		{D7CD9462-C193-4696-9596-486297CEA985} = {827E0CD3-B72D-47B6-A68D-7590B98EB39B}
+	EndGlobalSection
+	GlobalSection(ExtensibilityGlobals) = postSolution
+		SolutionGuid = {82049904-518C-4D95-AD08-6A6AEA5FEF56}
 	EndGlobalSection
 EndGlobal
