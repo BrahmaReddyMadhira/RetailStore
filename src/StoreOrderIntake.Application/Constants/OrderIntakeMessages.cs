@@ -41,5 +41,5 @@ public static class OrderIntakeMessages
     public const string CapacityScheduleMissingLog = "Capacity unavailable for store {StoreId} on {ShipDate}: no effective daily schedule.";
     public const string CapacityScheduleUsedLog = "Using schedule effective {EffectiveFrom} for store {StoreId} on {ShipDate}: {MaxOrders} orders and {MaxItems} items.";
     public const string OrderConsumedLog = "Consumed order message {MessageId} with decision {Status}";
-    public const string OrderDecisionPublishedLog = "Order decision published: {MessageId} {OrderId} {Status} {Reason}";
+    public const string OrderDecisionPublishedLog = "Published {EventType} event for order {OrderId}.";
 }

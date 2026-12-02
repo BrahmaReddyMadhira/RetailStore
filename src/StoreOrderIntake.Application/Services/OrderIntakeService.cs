@@ -83,7 +83,17 @@ public sealed class OrderIntakeService(
 
         await repository.SaveDecisionAsync(message, decision, order, updateCurrentOrder, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
-        await eventPublisher.PublishAsync(decision, cancellationToken);
+        if (status == OrderDecisionStatus.Accepted)
+        {
+            await eventPublisher.PublishAsync(
+                new OrderAcceptedEvent(message.OrderId, message.Payload!.StoreId, message.Payload.ShipDate), cancellationToken);
+        }
+        else if (status == OrderDecisionStatus.Rejected)
+        {
+            await eventPublisher.PublishAsync(
+                new OrderRejectedEvent(message.OrderId, rejectionCodes), cancellationToken);
+        }
+
         return decision;
     }
 

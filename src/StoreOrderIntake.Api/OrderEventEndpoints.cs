@@ -22,7 +22,7 @@ public static class OrderEventEndpoints
 
             await foreach (var publishedEvent in subscription.ReadAllAsync(cancellationToken))
             {
-                var eventData = JsonSerializer.Serialize(publishedEvent.Decision);
+                var eventData = JsonSerializer.Serialize(publishedEvent, publishedEvent.GetType());
                 await context.Response.WriteAsync($"event: {publishedEvent.EventType}\ndata: {eventData}\n\n", cancellationToken);
                 await context.Response.Body.FlushAsync(cancellationToken);
             }

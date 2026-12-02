@@ -82,27 +82,40 @@ public sealed class OrderApiTests : IClassFixture<OrderApiFactory>
         eventResponse.StatusCode.ShouldBe(HttpStatusCode.OK);
         eventResponse.Content.Headers.ContentType?.MediaType.ShouldBe("text/event-stream");
 
-        var acceptedMessageId = $"event-accepted-{Guid.NewGuid():N}";
+        var acceptedOrderId = $"EVENT-ACCEPTED-{Guid.NewGuid():N}";
         var acceptedMessage = new OrderMessage(
-            acceptedMessageId, "OrderCreated", $"EVENT-ACCEPTED-{Guid.NewGuid():N}", 1,
+            $"event-accepted-{Guid.NewGuid():N}", "OrderCreated", acceptedOrderId, 1,
             DateTimeOffset.Parse("2026-12-13T14:00:00Z"),
             new OrderPayload("101", "PARCEL", new DateOnly(2026, 12, 14), [new OrderItem("SKU-1", 1)]));
         var acceptedResponse = await _client.PostAsJsonAsync("/orders/messages", acceptedMessage, cancellationSource.Token);
         acceptedResponse.StatusCode.ShouldBe(HttpStatusCode.Accepted);
+        var repeatedAcceptedResponse = await _client.PostAsJsonAsync("/orders/messages", acceptedMessage, cancellationSource.Token);
+        repeatedAcceptedResponse.StatusCode.ShouldBe(HttpStatusCode.Accepted);
 
-        var rejectedMessageId = $"event-rejected-{Guid.NewGuid():N}";
+        var rejectedOrderId = $"EVENT-REJECTED-{Guid.NewGuid():N}";
         var rejectedMessage = acceptedMessage with
         {
-            MessageId = rejectedMessageId,
-            OrderId = $"EVENT-REJECTED-{Guid.NewGuid():N}",
-            Payload = acceptedMessage.Payload with { Items = [new OrderItem("SKU-1", 0)] }
+            MessageId = $"event-rejected-{Guid.NewGuid():N}",
+            OrderId = rejectedOrderId,
+            SentAt = DateTimeOffset.Parse("2026-12-14T16:01:00Z")
         };
         var rejectedResponse = await _client.PostAsJsonAsync("/orders/messages", rejectedMessage, cancellationSource.Token);
         rejectedResponse.StatusCode.ShouldBe(HttpStatusCode.UnprocessableEntity);
 
-        var observedEvents = await ReadEventsAsync(eventResponse, [acceptedMessageId, rejectedMessageId], cancellationSource.Token);
-        observedEvents[acceptedMessageId].ShouldBe("OrderAccepted");
-        observedEvents[rejectedMessageId].ShouldBe("OrderRejected");
+        var observedEvents = await ReadEventsAsync(eventResponse, 2, cancellationSource.Token);
+        observedEvents.Count.ShouldBe(2);
+        observedEvents[0].EventType.ShouldBe("OrderAccepted");
+        observedEvents[0].Data.GetProperty("eventType").GetString().ShouldBe("OrderAccepted");
+        observedEvents[0].Data.GetProperty("orderId").GetString().ShouldBe(acceptedOrderId);
+        observedEvents[0].Data.GetProperty("storeId").GetString().ShouldBe("101");
+        observedEvents[0].Data.GetProperty("shipDate").GetString().ShouldBe("2026-12-14");
+
+        observedEvents[1].EventType.ShouldBe("OrderRejected");
+        observedEvents[1].Data.GetProperty("eventType").GetString().ShouldBe("OrderRejected");
+        observedEvents[1].Data.GetProperty("orderId").GetString().ShouldBe(rejectedOrderId);
+        observedEvents[1].Data.GetProperty("reasons").EnumerateArray()
+            .Select(reason => reason.GetString())
+            .ShouldContain(OrderRejectionCodes.PastCutoff);
     }
 
     [Fact]
@@ -486,16 +499,16 @@ public sealed class OrderApiTests : IClassFixture<OrderApiFactory>
         processedMessage.RejectionCodes.ShouldContain(OrderRejectionCodes.NoOrderCapacity);
     }
 
-    private static async Task<Dictionary<string, string>> ReadEventsAsync(
+    private static async Task<List<(string EventType, System.Text.Json.JsonElement Data)>> ReadEventsAsync(
         HttpResponseMessage response,
-        IReadOnlyCollection<string> messageIds,
+        int expectedCount,
         CancellationToken cancellationToken)
     {
-        var observed = new Dictionary<string, string>();
+        var observed = new List<(string EventType, System.Text.Json.JsonElement Data)>();
         await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
         using var reader = new StreamReader(stream);
-        string? eventType = null;
-        while (observed.Count < messageIds.Count)
+        var eventType = string.Empty;
+        while (observed.Count < expectedCount)
         {
             var line = await reader.ReadLineAsync(cancellationToken);
             if (line is null)
@@ -509,11 +522,8 @@ public sealed class OrderApiTests : IClassFixture<OrderApiFactory>
             }
             else if (line.StartsWith("data: ", StringComparison.Ordinal))
             {
-                var decision = System.Text.Json.JsonSerializer.Deserialize<OrderDecision>(line[6..]);
-                if (decision is not null && messageIds.Contains(decision.MessageId))
-                {
-                    observed[decision.MessageId] = eventType ?? string.Empty;
-                }
+                using var eventJson = System.Text.Json.JsonDocument.Parse(line[6..]);
+                observed.Add((eventType, eventJson.RootElement.Clone()));
             }
         }
 

@@ -29,21 +29,9 @@ public sealed class InMemoryOrderEventBus(ILogger<InMemoryOrderEventBus> logger)
         return new Subscription(this, channel);
     }
 
-    public Task PublishAsync(OrderDecision decision, CancellationToken cancellationToken)
+    public Task PublishAsync(OrderDecisionEvent publishedEvent, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var eventType = decision.Status switch
-        {
-            OrderDecisionStatus.Accepted => "OrderAccepted",
-            OrderDecisionStatus.Rejected => "OrderRejected",
-            _ => null
-        };
-        if (eventType is null)
-        {
-            return Task.CompletedTask;
-        }
-
-        var publishedEvent = new OrderDecisionEvent(eventType, decision);
         Channel<OrderDecisionEvent>[] subscribers;
         lock (_lock)
         {
@@ -57,7 +45,7 @@ public sealed class InMemoryOrderEventBus(ILogger<InMemoryOrderEventBus> logger)
         }
 
         logger.LogInformation(OrderIntakeMessages.OrderDecisionPublishedLog,
-            decision.MessageId, decision.OrderId, decision.Status, decision.Reason);
+            publishedEvent.EventType, publishedEvent.OrderId);
         return Task.CompletedTask;
     }
 

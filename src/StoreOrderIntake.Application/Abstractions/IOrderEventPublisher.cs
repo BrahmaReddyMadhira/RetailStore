@@ -4,5 +4,5 @@ namespace StoreOrderIntake.Application.Abstractions;
 
 public interface IOrderEventPublisher
 {
-    Task PublishAsync(OrderDecision decision, CancellationToken cancellationToken);
+    Task PublishAsync(OrderDecisionEvent publishedEvent, CancellationToken cancellationToken);
 }
