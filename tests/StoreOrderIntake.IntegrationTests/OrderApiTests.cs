@@ -8,6 +8,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Shouldly;
+using StoreOrderIntake.Api;
 using StoreOrderIntake.Application.Abstractions;
 using StoreOrderIntake.Domain.Orders;
 using StoreOrderIntake.Infrastructure.Persistence;
@@ -61,7 +62,61 @@ public sealed class OrderApiTests : IClassFixture<OrderApiFactory>
         swaggerUiResponse.StatusCode.ShouldBe(HttpStatusCode.OK);
         var swaggerDocumentResponse = await _client.GetAsync("/swagger/v1/swagger.json");
         swaggerDocumentResponse.StatusCode.ShouldBe(HttpStatusCode.OK);
-        (await swaggerDocumentResponse.Content.ReadAsStringAsync()).ShouldContain("/orders/messages");
+        var swaggerDocument = await swaggerDocumentResponse.Content.ReadAsStringAsync();
+        swaggerDocument.ShouldContain("/orders/messages");
+        swaggerDocument.ShouldContain("/stores/{storeId}/capacity/{date}");
+    }
+
+    [Fact]
+    public async Task GetStoreCapacity_ReturnsResolvedCapacityLoadAndCarrierDeadlines()
+    {
+        var shipDate = new DateOnly(2026, 12, 10);
+        var message = new OrderMessage(
+            $"capacity-read-{Guid.NewGuid():N}", "OrderCreated", $"CAPACITY-READ-{Guid.NewGuid():N}", 1,
+            DateTimeOffset.Parse("2026-12-09T14:00:00Z"),
+            new OrderPayload("245", "PARCEL", shipDate, [new OrderItem("SKU-1", 2)]));
+        var intakeResponse = await _client.PostAsJsonAsync("/orders/messages", message);
+        intakeResponse.StatusCode.ShouldBe(HttpStatusCode.Accepted);
+
+        var response = await _client.GetAsync($"/stores/245/capacity/{shipDate:yyyy-MM-dd}");
+        response.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var capacity = await response.Content.ReadFromJsonAsync<StoreCapacityReadResponse>();
+
+        capacity.ShouldNotBeNull();
+        capacity.CapacitySource.ShouldBe("base");
+        capacity.EffectiveFrom.ShouldBe(new DateOnly(2026, 11, 30));
+        capacity.MaxOrders.ShouldBe(4);
+        capacity.MaxItems.ShouldBe(10);
+        capacity.CommittedOrders.ShouldBe(1);
+        capacity.CommittedItems.ShouldBe(2);
+        capacity.RemainingOrders.ShouldBe(3);
+        capacity.RemainingItems.ShouldBe(8);
+        capacity.Carriers.Count.ShouldBe(1);
+        var parcel = capacity.Carriers.Single();
+        parcel.CarrierCode.ShouldBe("PARCEL");
+        parcel.Cutoff.Local.ShouldBe(new DateTime(2026, 12, 10, 11, 0, 0));
+        parcel.Cutoff.Utc.ShouldBe(DateTimeOffset.Parse("2026-12-10T17:00:00Z"));
+        parcel.StagingDeadline.Local.ShouldBe(new DateTime(2026, 12, 10, 11, 30, 0));
+        parcel.StagingDeadline.Utc.ShouldBe(DateTimeOffset.Parse("2026-12-10T17:30:00Z"));
+    }
+
+    [Fact]
+    public async Task GetStoreCapacity_ReturnsOverrideShutOffAndUnknownStoreResponses()
+    {
+        var overrideResponse = await _client.GetFromJsonAsync<StoreCapacityReadResponse>("/stores/101/capacity/2026-11-27");
+        overrideResponse.ShouldNotBeNull();
+        overrideResponse.CapacitySource.ShouldBe("override");
+        overrideResponse.MaxOrders.ShouldBe(5);
+        overrideResponse.CapacityReason.ShouldBe("Black Friday staffing");
+
+        var shutOffResponse = await _client.GetFromJsonAsync<StoreCapacityReadResponse>("/stores/245/capacity/2026-11-24");
+        shutOffResponse.ShouldNotBeNull();
+        shutOffResponse.CapacitySource.ShouldBe("shut-off");
+        shutOffResponse.MaxOrders.ShouldBe(0);
+        shutOffResponse.MaxItems.ShouldBe(0);
+
+        var unknownStore = await _client.GetAsync("/stores/unknown/capacity/2026-11-27");
+        unknownStore.StatusCode.ShouldBe(HttpStatusCode.NotFound);
     }
 
     [Fact]

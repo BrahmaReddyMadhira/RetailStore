@@ -63,7 +63,7 @@ public sealed class CapacityResolver(
         ValidateCapacity(store.StoreId, shipDate, capacityOverride.MaxOrders, capacityOverride.MaxItems);
         logger.LogInformation(OrderIntakeMessages.CapacityOverrideUsedLog,
             store.StoreId, shipDate, capacityOverride.MaxOrders, capacityOverride.MaxItems, capacityOverride.Reason);
-        return Available(capacityOverride.MaxOrders, capacityOverride.MaxItems);
+        return Available(capacityOverride.MaxOrders, capacityOverride.MaxItems, "override", reason: capacityOverride.Reason);
     }
 
     private CapacityLimit ResolveScheduledCapacity(StoreCapacityConfiguration store, DateOnly shipDate)
@@ -82,7 +82,7 @@ public sealed class CapacityResolver(
         ValidateCapacity(store.StoreId, shipDate, dailyCapacity.MaxOrders, dailyCapacity.MaxItems);
         logger.LogDebug(OrderIntakeMessages.CapacityScheduleUsedLog,
             schedule.EffectiveFrom, store.StoreId, shipDate, dailyCapacity.MaxOrders, dailyCapacity.MaxItems);
-        return Available(dailyCapacity.MaxOrders, dailyCapacity.MaxItems);
+        return Available(dailyCapacity.MaxOrders, dailyCapacity.MaxItems, "base", schedule.EffectiveFrom);
     }
 
     private static void ValidateCapacity(string storeId, DateOnly shipDate, int maxOrders, int maxItems)
@@ -94,7 +94,14 @@ public sealed class CapacityResolver(
         }
     }
 
-    private static CapacityLimit Available(int maxOrders, int maxItems) => new(true, maxOrders, maxItems, null);
+    private static CapacityLimit Available(
+        int maxOrders,
+        int maxItems,
+        string source,
+        DateOnly? effectiveFrom = null,
+        string? reason = null) =>
+        new(true, maxOrders, maxItems, reason, Source: source, EffectiveFrom: effectiveFrom);
 
-    private static CapacityLimit Unavailable(string reason, string? rejectionCode = null) => new(false, 0, 0, reason, rejectionCode);
+    private static CapacityLimit Unavailable(string reason, string? rejectionCode = null) =>
+        new(false, 0, 0, reason, rejectionCode, rejectionCode == OrderRejectionCodes.StoreShutOff ? "shut-off" : "unavailable");
 }

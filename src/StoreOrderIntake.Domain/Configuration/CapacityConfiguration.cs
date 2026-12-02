@@ -57,4 +57,11 @@ public sealed class PickupWindow
     public TimeOnly End { get; init; }
 }
 
-public sealed record CapacityLimit(bool IsAvailable, int MaxOrders, int MaxItems, string? Reason, string? RejectionCode = null);
+public sealed record CapacityLimit(
+    bool IsAvailable,
+    int MaxOrders,
+    int MaxItems,
+    string? Reason,
+    string? RejectionCode = null,
+    string Source = "unavailable",
+    DateOnly? EffectiveFrom = null);
