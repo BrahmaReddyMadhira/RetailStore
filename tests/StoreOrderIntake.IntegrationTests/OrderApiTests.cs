@@ -177,14 +177,15 @@ public sealed class OrderApiTests : IClassFixture<OrderApiFactory>
         var acceptedMessage = new OrderMessage(
             $"load-accepted-{Guid.NewGuid():N}", "OrderCreated", $"LOAD-ACCEPTED-{Guid.NewGuid():N}", 1,
             DateTimeOffset.Parse("2027-01-06T14:00:00Z"),
-            new OrderPayload("245", "PARCEL", shipDate, [new OrderItem("SKU-1", 2)]));
+            new OrderPayload("245", "PARCEL", shipDate,
+                [new OrderItem("SKU-1", 2), new OrderItem("SKU-2", 3)]));
         var acceptedResponse = await _client.PostAsJsonAsync("/orders/messages", acceptedMessage);
         acceptedResponse.StatusCode.ShouldBe(HttpStatusCode.Accepted);
 
         var capacityAfterAcceptance = await _client.GetFromJsonAsync<StoreCapacityReadResponse>(capacityUrl);
         capacityAfterAcceptance.ShouldNotBeNull();
         capacityAfterAcceptance.CommittedOrders.ShouldBe(1);
-        capacityAfterAcceptance.CommittedItems.ShouldBe(2);
+        capacityAfterAcceptance.CommittedItems.ShouldBe(5);
 
         var rejectedMessage = new OrderMessage(
             $"load-rejected-{Guid.NewGuid():N}", "OrderCreated", $"LOAD-REJECTED-{Guid.NewGuid():N}", 1,
@@ -200,7 +201,7 @@ public sealed class OrderApiTests : IClassFixture<OrderApiFactory>
         var capacityAfterRejection = await _client.GetFromJsonAsync<StoreCapacityReadResponse>(capacityUrl);
         capacityAfterRejection.ShouldNotBeNull();
         capacityAfterRejection.CommittedOrders.ShouldBe(1);
-        capacityAfterRejection.CommittedItems.ShouldBe(2);
+        capacityAfterRejection.CommittedItems.ShouldBe(5);
         capacityAfterRejection.RemainingOrders.ShouldBe(capacityAfterAcceptance.RemainingOrders);
         capacityAfterRejection.RemainingItems.ShouldBe(capacityAfterAcceptance.RemainingItems);
     }
