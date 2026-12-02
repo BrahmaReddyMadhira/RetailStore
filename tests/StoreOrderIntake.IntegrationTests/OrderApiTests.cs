@@ -183,8 +183,8 @@ public sealed class OrderApiTests : IClassFixture<OrderApiFactory>
         var capacity = await _client.GetFromJsonAsync<StoreCapacityReadResponse>(
             $"/stores/245/capacity/{shipDate:yyyy-MM-dd}");
         capacity.ShouldNotBeNull();
-        capacity.CommittedOrders.ShouldBe(1);
-        capacity.CommittedItems.ShouldBe(4);
+        capacity.Committed.Orders.ShouldBe(1);
+        capacity.Committed.Items.ShouldBe(4);
     }
 
     [Fact]
@@ -200,24 +200,34 @@ public sealed class OrderApiTests : IClassFixture<OrderApiFactory>
 
         var response = await _client.GetAsync($"/stores/245/capacity/{shipDate:yyyy-MM-dd}");
         response.StatusCode.ShouldBe(HttpStatusCode.OK);
-        var capacity = await response.Content.ReadFromJsonAsync<StoreCapacityReadResponse>();
+        var responseJson = await response.Content.ReadAsStringAsync();
+        using var document = System.Text.Json.JsonDocument.Parse(responseJson);
+        var root = document.RootElement;
+        root.GetProperty("storeId").GetString().ShouldBe("245");
+        root.GetProperty("date").GetString().ShouldBe("2026-12-10");
+        root.GetProperty("capacity").GetProperty("maxOrders").GetInt32().ShouldBe(4);
+        root.GetProperty("capacity").GetProperty("maxItems").GetInt32().ShouldBe(10);
+        root.GetProperty("source").GetProperty("type").GetString().ShouldBe("BASE");
+        root.GetProperty("committed").GetProperty("orders").GetInt32().ShouldBe(1);
+        root.GetProperty("committed").GetProperty("items").GetInt64().ShouldBe(2);
+        root.GetProperty("remaining").GetProperty("orders").GetInt64().ShouldBe(3);
+        root.GetProperty("remaining").GetProperty("items").GetInt64().ShouldBe(8);
+        var carrierJson = root.GetProperty("carriers").EnumerateArray().Single();
+        carrierJson.GetProperty("carrier").GetString().ShouldBe("PARCEL");
+        carrierJson.GetProperty("cutoffLocal").GetString().ShouldBe("2026-12-10T11:00:00");
+        carrierJson.GetProperty("cutoffUtc").GetString().ShouldBe("2026-12-10T17:00:00Z");
+        carrierJson.GetProperty("stagingLocal").GetString().ShouldBe("2026-12-10T11:30:00");
+        carrierJson.GetProperty("stagingUtc").GetString().ShouldBe("2026-12-10T17:30:00Z");
 
+        var capacity = await response.Content.ReadFromJsonAsync<StoreCapacityReadResponse>();
         capacity.ShouldNotBeNull();
-        capacity.CapacitySource.ShouldBe("base");
-        capacity.EffectiveFrom.ShouldBe(new DateOnly(2026, 11, 30));
-        capacity.MaxOrders.ShouldBe(4);
-        capacity.MaxItems.ShouldBe(10);
-        capacity.CommittedOrders.ShouldBe(1);
-        capacity.CommittedItems.ShouldBe(2);
-        capacity.RemainingOrders.ShouldBe(3);
-        capacity.RemainingItems.ShouldBe(8);
+        capacity.Source.EffectiveFrom.ShouldBe(new DateOnly(2026, 11, 30));
         capacity.Carriers.Count.ShouldBe(1);
         var parcel = capacity.Carriers.Single();
-        parcel.CarrierCode.ShouldBe("PARCEL");
-        parcel.Cutoff.Local.ShouldBe(new DateTime(2026, 12, 10, 11, 0, 0));
-        parcel.Cutoff.Utc.ShouldBe(DateTimeOffset.Parse("2026-12-10T17:00:00Z"));
-        parcel.StagingDeadline.Local.ShouldBe(new DateTime(2026, 12, 10, 11, 30, 0));
-        parcel.StagingDeadline.Utc.ShouldBe(DateTimeOffset.Parse("2026-12-10T17:30:00Z"));
+        parcel.CutoffLocal.ShouldBe(new DateTime(2026, 12, 10, 11, 0, 0));
+        parcel.CutoffUtc.ShouldBe(DateTime.Parse("2026-12-10T17:00:00Z").ToUniversalTime());
+        parcel.StagingLocal.ShouldBe(new DateTime(2026, 12, 10, 11, 30, 0));
+        parcel.StagingUtc.ShouldBe(DateTime.Parse("2026-12-10T17:30:00Z").ToUniversalTime());
     }
 
     [Fact]
@@ -227,8 +237,8 @@ public sealed class OrderApiTests : IClassFixture<OrderApiFactory>
         var capacityUrl = $"/stores/245/capacity/{shipDate:yyyy-MM-dd}";
         var initialCapacity = await _client.GetFromJsonAsync<StoreCapacityReadResponse>(capacityUrl);
         initialCapacity.ShouldNotBeNull();
-        initialCapacity.CommittedOrders.ShouldBe(0);
-        initialCapacity.CommittedItems.ShouldBe(0);
+        initialCapacity.Committed.Orders.ShouldBe(0);
+        initialCapacity.Committed.Items.ShouldBe(0);
 
         var acceptedMessage = new OrderMessage(
             $"load-accepted-{Guid.NewGuid():N}", "OrderCreated", $"LOAD-ACCEPTED-{Guid.NewGuid():N}", 1,
@@ -240,8 +250,8 @@ public sealed class OrderApiTests : IClassFixture<OrderApiFactory>
 
         var capacityAfterAcceptance = await _client.GetFromJsonAsync<StoreCapacityReadResponse>(capacityUrl);
         capacityAfterAcceptance.ShouldNotBeNull();
-        capacityAfterAcceptance.CommittedOrders.ShouldBe(1);
-        capacityAfterAcceptance.CommittedItems.ShouldBe(5);
+        capacityAfterAcceptance.Committed.Orders.ShouldBe(1);
+        capacityAfterAcceptance.Committed.Items.ShouldBe(5);
 
         var rejectedMessage = new OrderMessage(
             $"load-rejected-{Guid.NewGuid():N}", "OrderCreated", $"LOAD-REJECTED-{Guid.NewGuid():N}", 1,
@@ -259,10 +269,9 @@ public sealed class OrderApiTests : IClassFixture<OrderApiFactory>
 
         var capacityAfterRejection = await _client.GetFromJsonAsync<StoreCapacityReadResponse>(capacityUrl);
         capacityAfterRejection.ShouldNotBeNull();
-        capacityAfterRejection.CommittedOrders.ShouldBe(1);
-        capacityAfterRejection.CommittedItems.ShouldBe(5);
-        capacityAfterRejection.RemainingOrders.ShouldBe(capacityAfterAcceptance.RemainingOrders);
-        capacityAfterRejection.RemainingItems.ShouldBe(capacityAfterAcceptance.RemainingItems);
+        capacityAfterRejection.Committed.Orders.ShouldBe(1);
+        capacityAfterRejection.Committed.Items.ShouldBe(5);
+        capacityAfterRejection.Remaining.ShouldBe(capacityAfterAcceptance.Remaining);
     }
 
     [Fact]
@@ -270,16 +279,16 @@ public sealed class OrderApiTests : IClassFixture<OrderApiFactory>
     {
         var overrideResponse = await _client.GetFromJsonAsync<StoreCapacityReadResponse>("/stores/101/capacity/2026-11-27");
         overrideResponse.ShouldNotBeNull();
-        overrideResponse.CapacitySource.ShouldBe("override");
-        overrideResponse.MaxOrders.ShouldBe(5);
-        overrideResponse.CapacityReason.ShouldBe("Black Friday staffing");
+        overrideResponse.Source.Type.ShouldBe("OVERRIDE");
+        overrideResponse.Capacity.MaxOrders.ShouldBe(5);
+        overrideResponse.Source.Reason.ShouldBe("Black Friday staffing");
 
         var shutOffResponse = await _client.GetFromJsonAsync<StoreCapacityReadResponse>("/stores/245/capacity/2026-11-24");
         shutOffResponse.ShouldNotBeNull();
-        shutOffResponse.CapacitySource.ShouldBe("shut-off");
-        shutOffResponse.MaxOrders.ShouldBe(0);
-        shutOffResponse.MaxItems.ShouldBe(0);
-        var shutOffCapacityReason = shutOffResponse.CapacityReason;
+        shutOffResponse.Source.Type.ShouldBe("SHUT_OFF");
+        shutOffResponse.Capacity.MaxOrders.ShouldBe(0);
+        shutOffResponse.Capacity.MaxItems.ShouldBe(0);
+        var shutOffCapacityReason = shutOffResponse.Source.Reason;
         shutOffCapacityReason.ShouldNotBeNull();
         shutOffCapacityReason.ShouldContain(OrderRejectionCodes.StoreShutOff);
 
@@ -338,8 +347,8 @@ public sealed class OrderApiTests : IClassFixture<OrderApiFactory>
 
         var capacity = await _client.GetFromJsonAsync<StoreCapacityReadResponse>("/stores/245/capacity/2026-12-16");
         capacity.ShouldNotBeNull();
-        capacity.CommittedOrders.ShouldBe(1);
-        capacity.CommittedItems.ShouldBe(1);
+        capacity.Committed.Orders.ShouldBe(1);
+        capacity.Committed.Items.ShouldBe(1);
 
         using var scope = _factory.Services.CreateScope();
         var dbContext = scope.ServiceProvider.GetRequiredService<StoreOrderDbContext>();

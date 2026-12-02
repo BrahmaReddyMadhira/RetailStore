@@ -37,57 +37,67 @@ public static class CapacityReadEndpoints
                     .AddMinutes(-carrier.FulfillmentBufferMinutes);
                 var stagingLocal = date.ToDateTime(carrier.PickupWindow.Start)
                     .AddMinutes(-carrier.StagingBufferMinutes);
+                var cutoff = ToDeadline(cutoffLocal, timeZone);
+                var staging = ToDeadline(stagingLocal, timeZone);
                 return new CarrierCapacityDeadline(
                     carrier.CarrierCode,
-                    ToDeadline(cutoffLocal, timeZone),
-                    ToDeadline(stagingLocal, timeZone));
+                    cutoff.Local,
+                    cutoff.Utc,
+                    staging.Local,
+                    staging.Utc);
             }).ToArray();
 
             return Results.Ok(new StoreCapacityReadResponse(
                 store.StoreId,
                 date,
                 store.TimeZone,
-                capacity.Source,
-                capacity.EffectiveFrom,
-                capacity.Reason,
-                capacity.MaxOrders,
-                capacity.MaxItems,
-                committedOrders,
-                committedItems,
-                capacity.MaxOrders - committedOrders,
-                capacity.MaxItems - committedItems,
+                new ResolvedCapacity(capacity.MaxOrders, capacity.MaxItems),
+                new CapacitySource(ToSourceType(capacity.Source), capacity.EffectiveFrom, capacity.Reason),
+                new CapacityLoad(committedOrders, committedItems),
+                new CapacityLoad(capacity.MaxOrders - committedOrders, capacity.MaxItems - committedItems),
                 carrierDeadlines));
         });
 
         return endpoints;
     }
 
-    private static CapacityDeadline ToDeadline(DateTime localTime, TimeZoneInfo timeZone)
+    private static string ToSourceType(string source) => source switch
+    {
+        "base" => "BASE",
+        "override" => "OVERRIDE",
+        "shut-off" => "SHUT_OFF",
+        _ => "UNAVAILABLE"
+    };
+
+    private static CarrierDeadline ToDeadline(DateTime localTime, TimeZoneInfo timeZone)
     {
         var unspecifiedLocalTime = DateTime.SpecifyKind(localTime, DateTimeKind.Unspecified);
         var utcTime = TimeZoneInfo.ConvertTimeToUtc(unspecifiedLocalTime, timeZone);
-        return new CapacityDeadline(unspecifiedLocalTime, new DateTimeOffset(utcTime));
+        return new CarrierDeadline(unspecifiedLocalTime, utcTime);
     }
 }
 
 public sealed record StoreCapacityReadResponse(
     string StoreId,
-    DateOnly ShipDate,
+    DateOnly Date,
     string TimeZone,
-    string CapacitySource,
-    DateOnly? EffectiveFrom,
-    string? CapacityReason,
-    int MaxOrders,
-    int MaxItems,
-    int CommittedOrders,
-    long CommittedItems,
-    long RemainingOrders,
-    long RemainingItems,
+    ResolvedCapacity Capacity,
+    CapacitySource Source,
+    CapacityLoad Committed,
+    CapacityLoad Remaining,
     IReadOnlyList<CarrierCapacityDeadline> Carriers);
 
-public sealed record CarrierCapacityDeadline(
-    string CarrierCode,
-    CapacityDeadline Cutoff,
-    CapacityDeadline StagingDeadline);
+public sealed record ResolvedCapacity(int MaxOrders, int MaxItems);
 
-public sealed record CapacityDeadline(DateTime Local, DateTimeOffset Utc);
+public sealed record CapacitySource(string Type, DateOnly? EffectiveFrom, string? Reason);
+
+public sealed record CapacityLoad(int Orders, long Items);
+
+public sealed record CarrierCapacityDeadline(
+    string Carrier,
+    DateTime CutoffLocal,
+    DateTime CutoffUtc,
+    DateTime StagingLocal,
+    DateTime StagingUtc);
+
+public sealed record CarrierDeadline(DateTime Local, DateTime Utc);
