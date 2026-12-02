@@ -17,8 +17,13 @@ namespace StoreOrderIntake.IntegrationTests;
 public sealed class OrderApiTests : IClassFixture<OrderApiFactory>
 {
     private readonly HttpClient _client;
+    private readonly OrderApiFactory _factory;
 
-    public OrderApiTests(OrderApiFactory factory) => _client = factory.CreateClient();
+    public OrderApiTests(OrderApiFactory factory)
+    {
+        _factory = factory;
+        _client = factory.CreateClient();
+    }
 
     [Fact]
     public async Task PostOrderMessage_PersistsDecisionAndCanBeReadBack()
@@ -85,10 +90,17 @@ public sealed class OrderApiTests : IClassFixture<OrderApiFactory>
             .Select(index => $"E2E-{Guid.NewGuid():N}-{index}")
             .ToArray();
 
+        var rejectedMessageId = string.Empty;
         for (var index = 0; index < orderIds.Length; index++)
         {
+            var messageId = $"e2e-{Guid.NewGuid():N}";
+            if (index == orderIds.Length - 1)
+            {
+                rejectedMessageId = messageId;
+            }
+
             var message = new OrderMessage(
-                $"e2e-{Guid.NewGuid():N}", "OrderCreated", orderIds[index], 1,
+                messageId, "OrderCreated", orderIds[index], 1,
                 DateTimeOffset.Parse("2026-11-29T14:00:00Z"),
                 new OrderPayload("101", "PARCEL", new DateOnly(2026, 11, 30), [new OrderItem("SKU-1", 1)]));
 
@@ -99,6 +111,10 @@ public sealed class OrderApiTests : IClassFixture<OrderApiFactory>
             var decision = await response.Content.ReadFromJsonAsync<OrderDecision>();
             decision.ShouldNotBeNull();
             decision.Status.ShouldBe(index < 3 ? OrderDecisionStatus.Accepted : OrderDecisionStatus.Rejected);
+            if (index == 3)
+            {
+                decision.RejectionCodes.ShouldContain(OrderRejectionCodes.NoOrderCapacity);
+            }
         }
 
         var acceptedOrder = await _client.GetFromJsonAsync<StoreOrder>($"/orders/{orderIds[0]}");
@@ -108,7 +124,15 @@ public sealed class OrderApiTests : IClassFixture<OrderApiFactory>
         var rejectedOrder = await _client.GetFromJsonAsync<StoreOrder>($"/orders/{orderIds[3]}");
         rejectedOrder.ShouldNotBeNull();
         rejectedOrder.Status.ShouldBe(OrderStatus.Rejected);
-        rejectedOrder.RejectionReason.ShouldContain("order capacity");
+        var rejectionReason = rejectedOrder.RejectionReason;
+        rejectionReason.ShouldNotBeNull();
+        rejectionReason.ShouldContain("order capacity");
+        rejectedOrder.RejectionCodes.ShouldContain(OrderRejectionCodes.NoOrderCapacity);
+
+        using var scope = _factory.Services.CreateScope();
+        var dbContext = scope.ServiceProvider.GetRequiredService<StoreOrderDbContext>();
+        var processedMessage = await dbContext.ProcessedMessages.SingleAsync(message => message.MessageId == rejectedMessageId);
+        processedMessage.RejectionCodes.ShouldContain(OrderRejectionCodes.NoOrderCapacity);
     }
 }
 

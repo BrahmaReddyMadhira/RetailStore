@@ -75,6 +75,7 @@ public sealed class StoreOrderRepository(StoreOrderDbContext dbContext) : IOrder
             Version = decision.Version,
             Status = decision.Status,
             Reason = decision.Reason,
+            RejectionCodes = decision.RejectionCodes.ToList(),
             DecidedAt = decision.DecidedAt
         });
 

@@ -76,10 +76,41 @@ public sealed class OrderDecisionTests
             LastMessageId = $"m-{index}", UpdatedAt = DateTimeOffset.UtcNow
         }).ToArray();
 
-        var reason = engine.GetRejectionReason(Message("O-4", "m-4", "2026-11-23", "2026-11-22T14:00:00Z"), accepted);
+        var failures = engine.GetFailures(Message("O-4", "m-4", "2026-11-23", "2026-11-22T14:00:00Z"), accepted);
 
-        reason.ShouldNotBeNull();
-        reason.ShouldContain("order capacity");
+        failures.Select(failure => failure.Code).ShouldContain(OrderRejectionCodes.NoOrderCapacity);
+        failures.Select(failure => failure.Code).ShouldNotContain(OrderRejectionCodes.NoItemCapacity);
+    }
+
+    [Fact]
+    public void OrderDecisionEngine_ReportsAllCapacityAndCarrierFailures()
+    {
+        var engine = CreateEngine();
+        var accepted = Enumerable.Range(1, 3).Select(index => new StoreOrder
+        {
+            OrderId = $"O-{index}", StoreId = "101", Carrier = "PARCEL", ShipDate = new DateOnly(2026, 11, 23),
+            Version = 1, ItemCount = 1, TotalQuantity = 4, Status = OrderStatus.Accepted,
+            LastMessageId = $"m-{index}", UpdatedAt = DateTimeOffset.UtcNow
+        }).ToArray();
+
+        var failures = engine.GetFailures(Message("O-4", "m-4", "2026-11-23", "2026-11-23T18:00:00Z"), accepted);
+        var codes = failures.Select(failure => failure.Code).ToArray();
+
+        codes.ShouldContain(OrderRejectionCodes.NoOrderCapacity);
+        codes.ShouldContain(OrderRejectionCodes.NoItemCapacity);
+        codes.ShouldContain(OrderRejectionCodes.PastCutoff);
+    }
+
+    [Fact]
+    public void OrderDecisionEngine_UsesStoreShutOffCodeWithoutCapacityCodes()
+    {
+        var failures = CreateEngine().GetFailures(
+            Message("O-1", "m-1", "2026-11-24", "2026-11-24T15:00:00Z"), []);
+        var codes = failures.Select(failure => failure.Code).ToArray();
+
+        codes.ShouldContain(OrderRejectionCodes.StoreShutOff);
+        codes.ShouldNotContain(OrderRejectionCodes.NoOrderCapacity);
+        codes.ShouldNotContain(OrderRejectionCodes.NoItemCapacity);
     }
 
     [Fact]
@@ -93,47 +124,45 @@ public sealed class OrderDecisionTests
             LastMessageId = "m-1", UpdatedAt = DateTimeOffset.UtcNow
         };
 
-        var reason = engine.GetRejectionReason(Message("O-1", "m-2", "2026-11-23", "2026-11-22T14:00:00Z", 12), [current]);
+        var failures = engine.GetFailures(Message("O-1", "m-2", "2026-11-23", "2026-11-22T14:00:00Z", 12), [current]);
 
-        reason.ShouldBeNull();
+        failures.ShouldBeEmpty();
     }
 
     [Fact]
     public void CarrierRuleEngine_RejectsBlackoutDate()
     {
-        var reason = new CarrierRuleEngine(Configuration).GetRejectionReason(
+        var failures = new CarrierRuleEngine(Configuration).GetFailures(
             Message("O-1", "m-1", "2026-11-26", "2026-11-25T14:00:00Z"));
 
-        reason.ShouldNotBeNull();
-        reason.ShouldContain("unavailable");
+        failures.Select(failure => failure.Code).ShouldContain(OrderRejectionCodes.CarrierUnavailable);
     }
 
     [Fact]
     public void CarrierRuleEngine_AcceptsSameDayOrderBeforeFulfillmentCutoffEvenInsideStagingBuffer()
     {
-        var reason = new CarrierRuleEngine(Configuration).GetRejectionReason(
+        var failures = new CarrierRuleEngine(Configuration).GetFailures(
             Message("O-1", "m-1", "2026-11-24", "2026-11-24T15:45:00Z"));
 
-        reason.ShouldBeNull();
+        failures.ShouldBeEmpty();
     }
 
     [Fact]
     public void CarrierRuleEngine_AcceptsOrderExactlyAtFulfillmentCutoff()
     {
-        var reason = new CarrierRuleEngine(Configuration).GetRejectionReason(
+        var failures = new CarrierRuleEngine(Configuration).GetFailures(
             Message("O-1", "m-1", "2026-11-24", "2026-11-24T16:00:00Z"));
 
-        reason.ShouldBeNull();
+        failures.ShouldBeEmpty();
     }
 
     [Fact]
     public void CarrierRuleEngine_RejectsOrderAfterFulfillmentCutoff()
     {
-        var reason = new CarrierRuleEngine(Configuration).GetRejectionReason(
+        var failures = new CarrierRuleEngine(Configuration).GetFailures(
             Message("O-1", "m-1", "2026-11-24", "2026-11-24T16:01:00Z"));
 
-        reason.ShouldNotBeNull();
-        reason.ShouldContain("cutoff");
+        failures.Select(failure => failure.Code).ShouldContain(OrderRejectionCodes.PastCutoff);
     }
 
     private static OrderDecisionEngine CreateEngine() =>

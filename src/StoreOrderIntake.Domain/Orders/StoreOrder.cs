@@ -11,6 +11,7 @@ public sealed class StoreOrder
     public int TotalQuantity { get; set; }
     public OrderStatus Status { get; set; }
     public string? RejectionReason { get; set; }
+    public List<string> RejectionCodes { get; set; } = [];
     public required string LastMessageId { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
 }

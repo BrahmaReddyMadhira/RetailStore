@@ -4,5 +4,5 @@ namespace StoreOrderIntake.Application.Abstractions;
 
 public interface ICarrierRuleEngine
 {
-    string? GetRejectionReason(OrderMessage message);
+    IReadOnlyList<OrderRuleFailure> GetFailures(OrderMessage message);
 }

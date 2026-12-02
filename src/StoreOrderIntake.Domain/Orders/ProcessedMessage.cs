@@ -7,5 +7,6 @@ public sealed class ProcessedMessage
     public int Version { get; set; }
     public OrderDecisionStatus Status { get; set; }
     public string? Reason { get; set; }
+    public List<string> RejectionCodes { get; set; } = [];
     public DateTimeOffset DecidedAt { get; set; }
 }

@@ -25,7 +25,7 @@ The API exposes `GET /health`, `POST /orders/messages`, and `GET /orders/{orderI
 
 ## Business logic
 
-Messages with previously processed IDs are duplicates; a version less than or equal to the latest order version is stale. Carrier/store eligibility, blackout dates, and the fulfillment cutoff are checked before capacity. The fulfillment cutoff is pickup-window start minus the fulfillment buffer in store-local time; the staging buffer does not move this cutoff. Capacity uses the latest effective schedule or a date override; a shut-off takes precedence over an override. Accepted orders alone consume capacity, and an update excludes the existing order from its own capacity calculation. Rejected updates are audited without replacing an earlier accepted order.
+Messages with previously processed IDs are duplicates; a version less than or equal to the latest order version is stale. Carrier/store eligibility, blackout dates, and the fulfillment cutoff are checked alongside both capacity dimensions so a rejection reports every applicable failure. Rejection codes are `NO_ORDER_CAPACITY`, `NO_ITEM_CAPACITY`, `CARRIER_UNAVAILABLE`, `PAST_CUTOFF`, and `STORE_SHUT_OFF`; codes are returned by the API and persisted with orders and processed-message audit records. The fulfillment cutoff is pickup-window start minus the fulfillment buffer in store-local time; the staging buffer does not move this cutoff. Capacity uses the latest effective schedule or a date override; a shut-off takes precedence over an override. Accepted orders alone consume capacity, and an update excludes the existing order from its own capacity calculation. Rejected updates are audited without replacing an earlier accepted order.
 
 ## Azure architecture (reference)
 

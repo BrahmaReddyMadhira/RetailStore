@@ -9,18 +9,23 @@ public sealed class OrderDecisionEngine(
     ICarrierRuleEngine carrierRuleEngine,
     ICapacityResolver capacityResolver) : IOrderDecisionEngine
 {
-    public string? GetRejectionReason(OrderMessage message, IReadOnlyList<StoreOrder> acceptedOrders)
+    public IReadOnlyList<OrderRuleFailure> GetFailures(OrderMessage message, IReadOnlyList<StoreOrder> acceptedOrders)
     {
-        var carrierReason = carrierRuleEngine.GetRejectionReason(message);
-        if (carrierReason is not null)
-        {
-            return carrierReason;
-        }
-
+        var failures = carrierRuleEngine.GetFailures(message).ToList();
         var capacity = capacityResolver.Resolve(message.Payload.StoreId, message.Payload.ShipDate);
         if (!capacity.IsAvailable)
         {
-            return capacity.Reason ?? OrderIntakeMessages.CapacityUnavailable;
+            if (capacity.RejectionCode == OrderRejectionCodes.StoreShutOff)
+            {
+                failures.Add(new OrderRuleFailure(OrderRejectionCodes.StoreShutOff,
+                    capacity.Reason ?? OrderIntakeMessages.CapacityUnavailable));
+                return failures;
+            }
+
+            var unavailableReason = capacity.Reason ?? OrderIntakeMessages.CapacityUnavailable;
+            failures.Add(new OrderRuleFailure(OrderRejectionCodes.NoOrderCapacity, unavailableReason));
+            failures.Add(new OrderRuleFailure(OrderRejectionCodes.NoItemCapacity, unavailableReason));
+            return failures;
         }
 
         var otherOrders = acceptedOrders.Where(order =>
@@ -30,16 +35,18 @@ public sealed class OrderDecisionEngine(
 
         if (orderCount > capacity.MaxOrders)
         {
-            return string.Format(CultureInfo.InvariantCulture, OrderIntakeMessages.OrderCapacityReachedFormat,
-                message.Payload.StoreId, message.Payload.ShipDate);
+            failures.Add(new OrderRuleFailure(OrderRejectionCodes.NoOrderCapacity,
+                string.Format(CultureInfo.InvariantCulture, OrderIntakeMessages.OrderCapacityReachedFormat,
+                    message.Payload.StoreId, message.Payload.ShipDate)));
         }
 
         if (itemCount > capacity.MaxItems)
         {
-            return string.Format(CultureInfo.InvariantCulture, OrderIntakeMessages.ItemCapacityReachedFormat,
-                message.Payload.StoreId, message.Payload.ShipDate);
+            failures.Add(new OrderRuleFailure(OrderRejectionCodes.NoItemCapacity,
+                string.Format(CultureInfo.InvariantCulture, OrderIntakeMessages.ItemCapacityReachedFormat,
+                    message.Payload.StoreId, message.Payload.ShipDate)));
         }
 
-        return null;
+        return failures;
     }
 }

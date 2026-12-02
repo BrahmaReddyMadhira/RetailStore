@@ -3,6 +3,7 @@ using Microsoft.Extensions.Logging;
 using StoreOrderIntake.Application.Abstractions;
 using StoreOrderIntake.Application.Constants;
 using StoreOrderIntake.Domain.Configuration;
+using StoreOrderIntake.Domain.Orders;
 
 namespace StoreOrderIntake.Application.Services;
 
@@ -48,7 +49,7 @@ public sealed class CapacityResolver(
 
         var reason = string.Format(CultureInfo.InvariantCulture, OrderIntakeMessages.StoreShutOffFormat, shipDate, shutOff.Reason);
         logger.LogWarning(OrderIntakeMessages.CapacityUnavailableLog, store.StoreId, shipDate, shutOff.Reason);
-        return Unavailable(reason);
+        return Unavailable(reason, OrderRejectionCodes.StoreShutOff);
     }
 
     private CapacityLimit? ResolveOverride(StoreCapacityConfiguration store, DateOnly shipDate)
@@ -95,5 +96,5 @@ public sealed class CapacityResolver(
 
     private static CapacityLimit Available(int maxOrders, int maxItems) => new(true, maxOrders, maxItems, null);
 
-    private static CapacityLimit Unavailable(string reason) => new(false, 0, 0, reason);
+    private static CapacityLimit Unavailable(string reason, string? rejectionCode = null) => new(false, 0, 0, reason, rejectionCode);
 }

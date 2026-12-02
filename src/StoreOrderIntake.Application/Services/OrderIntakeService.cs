@@ -18,7 +18,7 @@ public sealed class OrderIntakeService(
         if (string.IsNullOrWhiteSpace(message.MessageId) || string.IsNullOrWhiteSpace(message.OrderId))
         {
             return new OrderDecision(message.MessageId ?? string.Empty, message.OrderId ?? string.Empty, OrderDecisionStatus.Rejected,
-                OrderIntakeMessages.MessageIdentityRequired, message.Version, now);
+                OrderIntakeMessages.MessageIdentityRequired, [], message.Version, now);
         }
 
         await using var transaction = await repository.BeginTransactionAsync(cancellationToken);
@@ -26,12 +26,13 @@ public sealed class OrderIntakeService(
         {
             await transaction.CommitAsync(cancellationToken);
             return new OrderDecision(message.MessageId, message.OrderId, OrderDecisionStatus.Duplicate,
-                OrderIntakeMessages.DuplicateMessage, message.Version, now);
+                OrderIntakeMessages.DuplicateMessage, [], message.Version, now);
         }
 
         var current = await repository.GetOrderAsync(message.OrderId, cancellationToken);
         var status = OrderDecisionStatus.Rejected;
-        string? reason = Validate(message);
+        var reason = Validate(message);
+        var rejectionCodes = new List<string>();
         if (reason is null && current is not null && message.Version <= current.Version)
         {
             status = OrderDecisionStatus.Stale;
@@ -39,11 +40,12 @@ public sealed class OrderIntakeService(
                 message.Version, current.Version);
         }
 
-        IReadOnlyList<StoreOrder> acceptedOrders = [];
         if (reason is null)
         {
-            acceptedOrders = await repository.GetAcceptedOrdersAsync(message.Payload.StoreId, message.Payload.ShipDate, cancellationToken);
-            reason = decisionEngine.GetRejectionReason(message, acceptedOrders);
+            var acceptedOrders = await repository.GetAcceptedOrdersAsync(message.Payload.StoreId, message.Payload.ShipDate, cancellationToken);
+            var failures = decisionEngine.GetFailures(message, acceptedOrders);
+            rejectionCodes = failures.Select(failure => failure.Code).Distinct(StringComparer.Ordinal).ToList();
+            reason = failures.Count == 0 ? null : string.Join("; ", failures.Select(failure => failure.Reason));
         }
 
         if (reason is null)
@@ -51,7 +53,7 @@ public sealed class OrderIntakeService(
             status = OrderDecisionStatus.Accepted;
         }
 
-        var decision = new OrderDecision(message.MessageId, message.OrderId, status, reason, message.Version, now);
+        var decision = new OrderDecision(message.MessageId, message.OrderId, status, reason, rejectionCodes, message.Version, now);
         var updateCurrentOrder = status == OrderDecisionStatus.Accepted || current is null;
         var payload = message.Payload;
         var items = payload?.Items;
@@ -67,6 +69,7 @@ public sealed class OrderIntakeService(
             TotalQuantity = totalQuantity <= int.MaxValue ? (int)totalQuantity : 0,
             Status = status == OrderDecisionStatus.Accepted ? OrderStatus.Accepted : OrderStatus.Rejected,
             RejectionReason = reason,
+            RejectionCodes = rejectionCodes,
             LastMessageId = message.MessageId,
             UpdatedAt = now
         };
