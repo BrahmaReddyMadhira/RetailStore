@@ -152,6 +152,37 @@ flowchart LR
 
 The queue decouples OMS delivery from processing and provides durable buffering, retries, and dead-letter handling. A Service Bus-triggered Azure Function scales consumers with message volume and keeps the worker stateless. Azure SQL provides managed relational storage, transactional capacity decisions, and operational backups. A decision-events topic lets downstream subscribers react independently. In production, persist the decision and an outbox record in the same SQL transaction, then publish the outbox event; this avoids losing an event if the consumer stops between database commit and publication. The local assignment instead uses SQLite, a hosted JSON poller, and an in-memory event bus.
 
+## Security
+
+The production API will use Microsoft Entra ID for authentication and authorization. The local assignment does not require authentication so it can be started and tested quickly.
+
+| Area | Production approach |
+|---|---|
+| API authentication | Require Microsoft Entra access tokens issued for the Store Order Intake API. Validate issuer, audience, signature, tenant, and token lifetime. |
+| API authorization | Enforce Entra app roles or scopes for operation type. For example, OMS integrations may submit orders and read accepted/rejected responses, while operations users may read capacity. |
+| OMS service identity | Use a managed identity for the OMS producer or integration service. Do not embed client secrets in application settings or source control. |
+| Azure Function identity | Assign a managed identity to each Function or worker component. Grant only the Service Bus, Azure SQL, Key Vault, and monitoring permissions it needs. |
+| Azure Service Bus sender access | Use Azure RBAC roles such as `Azure Service Bus Data Sender`; restrict send permission to the OMS input queue or required namespace scope. |
+| Azure Service Bus receiver access | Use `Azure Service Bus Data Receiver` for the intake Function and any OMS response consumer. Do not grant the broad sender role when a component only needs to receive. |
+| Topic subscriptions | Create separate subscriptions for OMS response consumers or downstream systems. Apply least-privilege sender/receiver access to each subscription and use filters or separate topics when message visibility must be isolated. |
+| Azure SQL access | Prefer managed identity and Microsoft Entra authentication. Grant the application identity only its required database roles rather than using a shared SQL username and password. |
+| Secrets | Store configuration and certificates in Azure Key Vault. Use managed identity access policies or RBAC to restrict each workload. |
+| Transport and network | Use HTTPS/TLS for API traffic and private endpoints or service endpoints where required. Disable public network access if the production deployment permits it. |
+| Audit and monitoring | Log authentication failures, authorization failures, message ID, order ID, decision, and correlation ID. Never log tokens, secrets, payload credentials, or unnecessary personal data. |
+
+### Service Bus retries and dead-letter queue
+
+| Stage | Behavior |
+|---|---|
+| Temporary failure | Retry transient delivery or processing failures using exponential back-off and jitter. Use the Azure Service Bus SDK retry policy or an isolated Function retry configuration. |
+| Poison message | After the configured maximum delivery or retry count, move the message to the queue or subscription dead-letter queue (DLQ). Preserve message ID, delivery count, error reason, and correlation ID for diagnosis. |
+| Decision delivery | Store the decision and outbox record in the same transaction first. The outbox publisher retries event publication independently, so a temporary response-publication failure does not roll back or double-count capacity. |
+| Duplicate redelivery | Service Bus at-least-once delivery may repeat messages. Use the persisted message ID and existing decision to return the original result without another commitment or event. |
+| DLQ access | Restrict DLQ receive/delete permissions to authorized operators or a monitored repair process. Alert on dead-letter growth and require a replay or discard decision with an audit trail. |
+| Replay | Replaying a DLQ message must be idempotent. Validate and reprocess it through the normal message-ID and version checks before publishing a new event. |
+
+Topic subscriptions should have independent DLQs and retry policies. A failure in one OMS or downstream consumer should not block the accepted/rejected event for another subscription.
+
 ## Architecture choices and rejected alternatives
 
 These choices are for the local assignment implementation; the Azure diagram shows the production direction.
