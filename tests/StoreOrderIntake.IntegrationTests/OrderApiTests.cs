@@ -46,10 +46,16 @@ public sealed class OrderApiTests : IClassFixture<OrderApiFactory>
         persistedOrder.TotalQuantity.ShouldBe(2);
 
         var duplicateResponse = await _client.PostAsJsonAsync("/orders/messages", message);
-        duplicateResponse.StatusCode.ShouldBe(HttpStatusCode.OK);
+        duplicateResponse.StatusCode.ShouldBe(HttpStatusCode.Accepted);
         var duplicateDecision = await duplicateResponse.Content.ReadFromJsonAsync<OrderDecision>();
         duplicateDecision.ShouldNotBeNull();
-        duplicateDecision.Status.ShouldBe(OrderDecisionStatus.Duplicate);
+        duplicateDecision.MessageId.ShouldBe(decision.MessageId);
+        duplicateDecision.OrderId.ShouldBe(decision.OrderId);
+        duplicateDecision.Status.ShouldBe(decision.Status);
+        duplicateDecision.Version.ShouldBe(decision.Version);
+        duplicateDecision.DecidedAt.ShouldBe(decision.DecidedAt);
+        duplicateDecision.Reason.ShouldBe(decision.Reason);
+        duplicateDecision.RejectionCodes.ShouldBe(decision.RejectionCodes);
 
         var staleMessage = message with { MessageId = "integration-stale", Version = 1 };
         var staleResponse = await _client.PostAsJsonAsync("/orders/messages", staleMessage);
@@ -129,6 +135,43 @@ public sealed class OrderApiTests : IClassFixture<OrderApiFactory>
         storedOrder.ShouldNotBeNull();
         storedOrder.Status.ShouldBe(OrderStatus.Accepted);
         storedOrder.Version.ShouldBe(7);
+    }
+
+    [Fact]
+    public async Task OutOfOrderVersions_DoNotOverwriteTheNewestAcceptedOrderOrDoubleCommitLoad()
+    {
+        var orderId = $"OUT-OF-ORDER-{Guid.NewGuid():N}";
+        var shipDate = new DateOnly(2027, 1, 8);
+        var newerMessage = new OrderMessage(
+            $"newer-version-{Guid.NewGuid():N}", "OrderUpdated", orderId, 2,
+            DateTimeOffset.Parse("2027-01-07T14:00:00Z"),
+            new OrderPayload("245", "PARCEL", shipDate, [new OrderItem("SKU-NEW", 4)]));
+        var newerResponse = await _client.PostAsJsonAsync("/orders/messages", newerMessage);
+        newerResponse.StatusCode.ShouldBe(HttpStatusCode.Accepted);
+
+        var olderMessage = newerMessage with
+        {
+            MessageId = $"older-version-{Guid.NewGuid():N}",
+            Version = 1,
+            Payload = newerMessage.Payload with { Items = [new OrderItem("SKU-OLD", 2)] }
+        };
+        var olderResponse = await _client.PostAsJsonAsync("/orders/messages", olderMessage);
+        olderResponse.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var olderDecision = await olderResponse.Content.ReadFromJsonAsync<OrderDecision>();
+        olderDecision.ShouldNotBeNull();
+        olderDecision.Status.ShouldBe(OrderDecisionStatus.Stale);
+
+        var storedOrder = await _client.GetFromJsonAsync<StoreOrder>($"/orders/{orderId}");
+        storedOrder.ShouldNotBeNull();
+        storedOrder.Version.ShouldBe(2);
+        storedOrder.TotalQuantity.ShouldBe(4);
+        storedOrder.ItemCount.ShouldBe(1);
+
+        var capacity = await _client.GetFromJsonAsync<StoreCapacityReadResponse>(
+            $"/stores/245/capacity/{shipDate:yyyy-MM-dd}");
+        capacity.ShouldNotBeNull();
+        capacity.CommittedOrders.ShouldBe(1);
+        capacity.CommittedItems.ShouldBe(4);
     }
 
     [Fact]
@@ -275,10 +318,15 @@ public sealed class OrderApiTests : IClassFixture<OrderApiFactory>
             .Select(_ => _client.PostAsJsonAsync("/orders/messages", message)));
         var decisions = await Task.WhenAll(responses.Select(response => response.Content.ReadFromJsonAsync<OrderDecision>()));
 
-        responses.Count(response => response.StatusCode == HttpStatusCode.Accepted).ShouldBe(1);
-        responses.Count(response => response.StatusCode == HttpStatusCode.OK).ShouldBe(9);
-        decisions.Count(decision => decision?.Status == OrderDecisionStatus.Accepted).ShouldBe(1);
-        decisions.Count(decision => decision?.Status == OrderDecisionStatus.Duplicate).ShouldBe(9);
+        responses.Count(response => response.StatusCode == HttpStatusCode.Accepted).ShouldBe(10);
+        decisions.Count(decision => decision?.Status == OrderDecisionStatus.Accepted).ShouldBe(10);
+        decisions.Select(decision => decision?.DecidedAt).Distinct().Count().ShouldBe(1);
+        decisions.Select(decision => decision?.MessageId).Distinct().ShouldBe([message.MessageId]);
+
+        var capacity = await _client.GetFromJsonAsync<StoreCapacityReadResponse>("/stores/245/capacity/2026-12-16");
+        capacity.ShouldNotBeNull();
+        capacity.CommittedOrders.ShouldBe(1);
+        capacity.CommittedItems.ShouldBe(1);
 
         using var scope = _factory.Services.CreateScope();
         var dbContext = scope.ServiceProvider.GetRequiredService<StoreOrderDbContext>();

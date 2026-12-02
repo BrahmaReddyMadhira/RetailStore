@@ -22,11 +22,18 @@ public sealed class OrderIntakeService(
         }
 
         await using var transaction = await repository.BeginTransactionAsync(cancellationToken);
-        if (await repository.IsMessageProcessedAsync(message.MessageId, cancellationToken))
+        var processedMessage = await repository.GetProcessedMessageAsync(message.MessageId, cancellationToken);
+        if (processedMessage is not null)
         {
             await transaction.CommitAsync(cancellationToken);
-            return new OrderDecision(message.MessageId, message.OrderId, OrderDecisionStatus.Duplicate,
-                OrderIntakeMessages.DuplicateMessage, [], message.Version, now);
+            return new OrderDecision(
+                processedMessage.MessageId,
+                processedMessage.OrderId,
+                processedMessage.Status,
+                processedMessage.Reason,
+                processedMessage.RejectionCodes,
+                processedMessage.Version,
+                processedMessage.DecidedAt);
         }
 
         var current = await repository.GetOrderAsync(message.OrderId, cancellationToken);

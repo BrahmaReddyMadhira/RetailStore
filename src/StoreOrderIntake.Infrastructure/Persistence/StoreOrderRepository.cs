@@ -32,8 +32,9 @@ public sealed class StoreOrderRepository(StoreOrderDbContext dbContext) : IOrder
         }
     }
 
-    public Task<bool> IsMessageProcessedAsync(string messageId, CancellationToken cancellationToken) =>
-        dbContext.ProcessedMessages.AnyAsync(message => message.MessageId == messageId, cancellationToken);
+    public Task<ProcessedMessage?> GetProcessedMessageAsync(string messageId, CancellationToken cancellationToken) =>
+        dbContext.ProcessedMessages.AsNoTracking()
+            .FirstOrDefaultAsync(message => message.MessageId == messageId, cancellationToken);
 
     public Task<StoreOrder?> GetOrderAsync(string orderId, CancellationToken cancellationToken) =>
         dbContext.Orders.AsNoTracking().FirstOrDefaultAsync(order => order.OrderId == orderId, cancellationToken);
