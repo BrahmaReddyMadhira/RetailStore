@@ -286,6 +286,8 @@ public sealed class OrderDecisionTests
             Message("O-1", "m-1", "2026-11-24", "2026-11-24T16:01:00Z"));
 
         failures.Select(failure => failure.Code).ShouldContain(OrderRejectionCodes.PastCutoff);
+        failures.Single(failure => failure.Code == OrderRejectionCodes.PastCutoff)
+            .Reason.ShouldContain(OrderRejectionCodes.PastCutoff);
     }
 
     private static OrderDecisionEngine CreateEngine() =>

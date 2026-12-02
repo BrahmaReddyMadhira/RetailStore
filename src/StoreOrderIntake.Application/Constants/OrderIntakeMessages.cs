@@ -18,8 +18,8 @@ public static class OrderIntakeMessages
     public const string CarrierRulesMissingFormat = "CARRIER_UNAVAILABLE: carrier '{0}' has no rule configuration.";
     public const string CarrierBlackoutFormat = "CARRIER_UNAVAILABLE: carrier '{0}' is unavailable on {1:yyyy-MM-dd}.";
     public const string InvalidCarrierConfigurationFormat = "Carrier '{0}' has invalid pickup window or buffer configuration.";
-    public const string ShipDateBeforeReceivedDateFormat = "Ship date {0:yyyy-MM-dd} is before the message received date at store '{1}'.";
-    public const string PickupCutoffExceededFormat = "Order cannot be fulfilled and staged before the {0:HH:mm} pickup cutoff for carrier '{1}'.";
+    public const string ShipDateBeforeReceivedDateFormat = "PAST_CUTOFF: ship date {0:yyyy-MM-dd} is before the message received date at store '{1}'.";
+    public const string PickupCutoffExceededFormat = "PAST_CUTOFF: order cannot be fulfilled and staged before the {0:HH:mm} pickup cutoff for carrier '{1}'.";
 
     public const string CapacityUnavailable = "Store capacity is unavailable.";
     public const string OrderCapacityReachedFormat = "NO_ORDER_CAPACITY: store '{0}' is at its order capacity for {1:yyyy-MM-dd}.";

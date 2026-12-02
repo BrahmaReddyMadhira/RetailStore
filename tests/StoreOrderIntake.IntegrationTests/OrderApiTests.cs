@@ -286,6 +286,47 @@ public sealed class OrderApiTests : IClassFixture<OrderApiFactory>
     }
 
     [Fact]
+    public async Task PostOrderMessage_RejectsOrderAfterStoreLocalCutoff()
+    {
+        var message = new OrderMessage(
+            $"past-cutoff-{Guid.NewGuid():N}", "OrderCreated", $"PAST-CUTOFF-{Guid.NewGuid():N}", 1,
+            DateTimeOffset.Parse("2026-11-24T16:01:00Z"),
+            new OrderPayload("101", "PARCEL", new DateOnly(2026, 11, 24), [new OrderItem("SKU-1", 1)]));
+
+        var response = await _client.PostAsJsonAsync("/orders/messages", message);
+
+        response.StatusCode.ShouldBe(HttpStatusCode.UnprocessableEntity);
+        var decision = await response.Content.ReadFromJsonAsync<OrderDecision>();
+        decision.ShouldNotBeNull();
+        decision.Status.ShouldBe(OrderDecisionStatus.Rejected);
+        decision.RejectionCodes.ShouldContain(OrderRejectionCodes.PastCutoff);
+        var reason = decision.Reason;
+        reason.ShouldNotBeNull();
+        reason.ShouldContain(OrderRejectionCodes.PastCutoff);
+    }
+
+    [Fact]
+    public async Task PostOrderMessage_RejectsCarrierBlackoutDate()
+    {
+        var message = new OrderMessage(
+            $"carrier-blackout-{Guid.NewGuid():N}", "OrderCreated", $"CARRIER-BLACKOUT-{Guid.NewGuid():N}", 1,
+            DateTimeOffset.Parse("2026-11-25T14:00:00Z"),
+            new OrderPayload("101", "PARCEL", new DateOnly(2026, 11, 26), [new OrderItem("SKU-1", 1)]));
+
+        var response = await _client.PostAsJsonAsync("/orders/messages", message);
+
+        response.StatusCode.ShouldBe(HttpStatusCode.UnprocessableEntity);
+        var decision = await response.Content.ReadFromJsonAsync<OrderDecision>();
+        decision.ShouldNotBeNull();
+        decision.Status.ShouldBe(OrderDecisionStatus.Rejected);
+        decision.RejectionCodes.ShouldContain(OrderRejectionCodes.CarrierUnavailable);
+        var reason = decision.Reason;
+        reason.ShouldNotBeNull();
+        reason.ShouldContain(OrderRejectionCodes.CarrierUnavailable);
+        reason.ShouldContain("unavailable");
+    }
+
+    [Fact]
     public async Task PostOrderMessage_RejectsCarrierNotAssignedToStore()
     {
         var message = new OrderMessage(
