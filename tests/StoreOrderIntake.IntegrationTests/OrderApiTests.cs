@@ -178,6 +178,18 @@ public sealed class OrderApiTests : IClassFixture<OrderApiFactory>
         shutOffResponse.CapacitySource.ShouldBe("shut-off");
         shutOffResponse.MaxOrders.ShouldBe(0);
         shutOffResponse.MaxItems.ShouldBe(0);
+        shutOffResponse.CapacityReason.ShouldContain(OrderRejectionCodes.StoreShutOff);
+
+        var shutOffOrder = new OrderMessage(
+            $"shut-off-order-{Guid.NewGuid():N}", "OrderCreated", $"SHUT-OFF-{Guid.NewGuid():N}", 1,
+            DateTimeOffset.Parse("2026-11-23T15:00:00Z"),
+            new OrderPayload("245", "PARCEL", new DateOnly(2026, 11, 24), [new OrderItem("SKU-1", 1)]));
+        var shutOffOrderResponse = await _client.PostAsJsonAsync("/orders/messages", shutOffOrder);
+        shutOffOrderResponse.StatusCode.ShouldBe(HttpStatusCode.UnprocessableEntity);
+        var shutOffDecision = await shutOffOrderResponse.Content.ReadFromJsonAsync<OrderDecision>();
+        shutOffDecision.ShouldNotBeNull();
+        shutOffDecision.RejectionCodes.ShouldContain(OrderRejectionCodes.StoreShutOff);
+        shutOffDecision.Reason.ShouldContain(OrderRejectionCodes.StoreShutOff);
 
         var unknownStore = await _client.GetAsync("/stores/unknown/capacity/2026-11-27");
         unknownStore.StatusCode.ShouldBe(HttpStatusCode.NotFound);
@@ -200,6 +212,61 @@ public sealed class OrderApiTests : IClassFixture<OrderApiFactory>
         responses.Count(response => response.StatusCode == HttpStatusCode.UnprocessableEntity).ShouldBe(8);
         decisions.Count(decision => decision?.Status == OrderDecisionStatus.Accepted).ShouldBe(4);
         decisions.Count(decision => decision?.Status == OrderDecisionStatus.Rejected).ShouldBe(8);
+    }
+
+    [Fact]
+    public async Task ConcurrentDuplicateSubmissions_AreProcessedExactlyOnce()
+    {
+        var message = new OrderMessage(
+            $"duplicate-race-{Guid.NewGuid():N}", "OrderCreated", $"DUPLICATE-RACE-{Guid.NewGuid():N}", 1,
+            DateTimeOffset.Parse("2026-12-15T14:00:00Z"),
+            new OrderPayload("245", "PARCEL", new DateOnly(2026, 12, 16), [new OrderItem("SKU-1", 1)]));
+
+        var responses = await Task.WhenAll(Enumerable.Range(0, 10)
+            .Select(_ => _client.PostAsJsonAsync("/orders/messages", message)));
+        var decisions = await Task.WhenAll(responses.Select(response => response.Content.ReadFromJsonAsync<OrderDecision>()));
+
+        responses.Count(response => response.StatusCode == HttpStatusCode.Accepted).ShouldBe(1);
+        responses.Count(response => response.StatusCode == HttpStatusCode.OK).ShouldBe(9);
+        decisions.Count(decision => decision?.Status == OrderDecisionStatus.Accepted).ShouldBe(1);
+        decisions.Count(decision => decision?.Status == OrderDecisionStatus.Duplicate).ShouldBe(9);
+
+        using var scope = _factory.Services.CreateScope();
+        var dbContext = scope.ServiceProvider.GetRequiredService<StoreOrderDbContext>();
+        (await dbContext.ProcessedMessages.CountAsync(processed => processed.MessageId == message.MessageId)).ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task PostOrderMessage_ReturnsAllApplicableRejectionCodes()
+    {
+        var message = new OrderMessage(
+            $"multi-reason-{Guid.NewGuid():N}", "OrderCreated", $"MULTI-REASON-{Guid.NewGuid():N}", 1,
+            DateTimeOffset.Parse("2026-12-13T18:00:00Z"),
+            new OrderPayload("245", "PARCEL", new DateOnly(2026, 12, 13), [new OrderItem("SKU-1", 1)]));
+
+        var response = await _client.PostAsJsonAsync("/orders/messages", message);
+
+        response.StatusCode.ShouldBe(HttpStatusCode.UnprocessableEntity);
+        var responseBody = await response.Content.ReadAsStringAsync();
+        using var responseJson = System.Text.Json.JsonDocument.Parse(responseBody);
+        responseJson.RootElement.GetProperty("decision").GetString().ShouldBe("Rejected");
+        var responseReasons = responseJson.RootElement.GetProperty("reasons").EnumerateArray()
+            .Select(reason => reason.GetString())
+            .ToArray();
+        responseReasons.ShouldContain(OrderRejectionCodes.NoOrderCapacity);
+        responseReasons.ShouldContain(OrderRejectionCodes.NoItemCapacity);
+        responseReasons.ShouldContain(OrderRejectionCodes.PastCutoff);
+
+        var decision = System.Text.Json.JsonSerializer.Deserialize<OrderDecision>(
+            responseBody, new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web));
+        decision.ShouldNotBeNull();
+        decision.Status.ShouldBe(OrderDecisionStatus.Rejected);
+        decision.RejectionCodes.ShouldContain(OrderRejectionCodes.NoOrderCapacity);
+        decision.RejectionCodes.ShouldContain(OrderRejectionCodes.NoItemCapacity);
+        decision.RejectionCodes.ShouldContain(OrderRejectionCodes.PastCutoff);
+        decision.Reason.ShouldContain("order capacity");
+        decision.Reason.ShouldContain("item capacity");
+        decision.Reason.ShouldContain("cutoff");
     }
 
     [Fact]

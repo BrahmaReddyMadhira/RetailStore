@@ -43,6 +43,102 @@ public sealed class OrderDecisionTests
     };
 
     [Fact]
+    public void CapacityResolver_UsesLatestScheduleEffectiveOnOrBeforeShipDate()
+    {
+        var firstEffectiveFrom = new DateOnly(2026, 1, 5);
+        var secondEffectiveFrom = new DateOnly(2026, 11, 30);
+        var configuration = new CapacityConfiguration
+        {
+            Stores =
+            [
+                new StoreCapacityConfiguration
+                {
+                    StoreId = "schedule-test",
+                    TimeZone = "America/Detroit",
+                    BaseSchedules =
+                    [
+                        new BaseSchedule
+                        {
+                            EffectiveFrom = firstEffectiveFrom,
+                            Days = Enum.GetValues<DayOfWeek>().ToDictionary(
+                                day => day, _ => new DailyCapacity { MaxOrders = 10, MaxItems = 40 })
+                        },
+                        new BaseSchedule
+                        {
+                            EffectiveFrom = secondEffectiveFrom,
+                            Days = Enum.GetValues<DayOfWeek>().ToDictionary(
+                                day => day, _ => new DailyCapacity { MaxOrders = 4, MaxItems = 12 })
+                        }
+                    ]
+                }
+            ]
+        };
+        var resolver = new CapacityResolver(configuration, NullLogger<CapacityResolver>.Instance);
+
+        var beforeSecondSchedule = resolver.Resolve("schedule-test", new DateOnly(2026, 11, 29));
+        beforeSecondSchedule.MaxOrders.ShouldBe(10);
+        beforeSecondSchedule.MaxItems.ShouldBe(40);
+        beforeSecondSchedule.EffectiveFrom.ShouldBe(firstEffectiveFrom);
+
+        var onSecondScheduleEffectiveDate = resolver.Resolve("schedule-test", secondEffectiveFrom);
+        onSecondScheduleEffectiveDate.MaxOrders.ShouldBe(4);
+        onSecondScheduleEffectiveDate.MaxItems.ShouldBe(12);
+        onSecondScheduleEffectiveDate.EffectiveFrom.ShouldBe(secondEffectiveFrom);
+
+        var afterSecondSchedule = resolver.Resolve("schedule-test", new DateOnly(2026, 12, 1));
+        afterSecondSchedule.MaxOrders.ShouldBe(4);
+        afterSecondSchedule.MaxItems.ShouldBe(12);
+        afterSecondSchedule.EffectiveFrom.ShouldBe(secondEffectiveFrom);
+    }
+
+    [Fact]
+    public void CapacityResolver_UsesDateOverrideInsteadOfBaseScheduleValues()
+    {
+        var overrideDate = new DateOnly(2026, 11, 27);
+        var configuration = new CapacityConfiguration
+        {
+            Stores =
+            [
+                new StoreCapacityConfiguration
+                {
+                    StoreId = "override-test",
+                    TimeZone = "America/Detroit",
+                    BaseSchedules =
+                    [
+                        new BaseSchedule
+                        {
+                            EffectiveFrom = new DateOnly(2026, 1, 5),
+                            Days = Enum.GetValues<DayOfWeek>().ToDictionary(
+                                day => day, _ => new DailyCapacity { MaxOrders = 3, MaxItems = 12 })
+                        }
+                    ],
+                    Overrides =
+                    [
+                        new CapacityOverride
+                        {
+                            Date = overrideDate,
+                            MaxOrders = 5,
+                            MaxItems = 20,
+                            Reason = "Special operating day"
+                        }
+                    ]
+                }
+            ]
+        };
+
+        var result = new CapacityResolver(configuration, NullLogger<CapacityResolver>.Instance)
+            .Resolve("override-test", overrideDate);
+
+        result.IsAvailable.ShouldBeTrue();
+        result.Source.ShouldBe("override");
+        result.MaxOrders.ShouldBe(5);
+        result.MaxItems.ShouldBe(20);
+        result.MaxOrders.ShouldNotBe(3);
+        result.MaxItems.ShouldNotBe(12);
+        result.Reason.ShouldBe("Special operating day");
+    }
+
+    [Fact]
     public void CapacityResolver_ShutOffTakesPrecedenceOverOverride()
     {
         var config = new CapacityConfiguration
@@ -62,6 +158,11 @@ public sealed class OrderDecisionTests
         var result = new CapacityResolver(config, NullLogger<CapacityResolver>.Instance).Resolve("101", new DateOnly(2026, 11, 24));
 
         result.IsAvailable.ShouldBeFalse();
+        result.MaxOrders.ShouldBe(0);
+        result.MaxItems.ShouldBe(0);
+        result.Source.ShouldBe("shut-off");
+        result.RejectionCode.ShouldBe(OrderRejectionCodes.StoreShutOff);
+        result.Reason.ShouldContain(OrderRejectionCodes.StoreShutOff);
         result.Reason.ShouldContain("Ice");
     }
 
@@ -111,6 +212,8 @@ public sealed class OrderDecisionTests
         codes.ShouldContain(OrderRejectionCodes.StoreShutOff);
         codes.ShouldNotContain(OrderRejectionCodes.NoOrderCapacity);
         codes.ShouldNotContain(OrderRejectionCodes.NoItemCapacity);
+        failures.Single(failure => failure.Code == OrderRejectionCodes.StoreShutOff)
+            .Reason.ShouldContain(OrderRejectionCodes.StoreShutOff);
     }
 
     [Fact]

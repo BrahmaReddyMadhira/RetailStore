@@ -24,7 +24,7 @@ public static class OrderIntakeMessages
     public const string CapacityUnavailable = "Store capacity is unavailable.";
     public const string OrderCapacityReachedFormat = "Store '{0}' is at its order capacity for {1:yyyy-MM-dd}.";
     public const string ItemCapacityReachedFormat = "Store '{0}' is at its item capacity for {1:yyyy-MM-dd}.";
-    public const string StoreShutOffFormat = "Store is shut off on {0:yyyy-MM-dd}: {1}";
+    public const string StoreShutOffFormat = "STORE_SHUT_OFF: store is shut off on {0:yyyy-MM-dd}: {1}";
     public const string NoCapacityScheduleFormat = "No capacity schedule is configured for {0:yyyy-MM-dd}.";
     public const string InvalidCapacityFormat = "Capacity for store '{0}' on {1:yyyy-MM-dd} cannot be negative.";
 
