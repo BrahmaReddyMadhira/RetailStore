@@ -239,6 +239,20 @@ public sealed class OrderDecisionTests
     }
 
     [Fact]
+    public void CarrierRuleEngine_RejectsCarrierNotAssignedToStore()
+    {
+        var failures = new CarrierRuleEngine(Configuration).GetFailures(
+            Message("O-1", "m-unassigned", "2026-11-25", "2026-11-24T14:00:00Z") with
+            {
+                Payload = new OrderPayload("101", "UNASSIGNED", new DateOnly(2026, 11, 25), [new OrderItem("SKU", 1)])
+            });
+
+        failures.Select(failure => failure.Code).ShouldContain(OrderRejectionCodes.CarrierUnavailable);
+        failures.Any(failure => failure.Reason.Contains(OrderRejectionCodes.CarrierUnavailable, StringComparison.Ordinal))
+            .ShouldBeTrue();
+    }
+
+    [Fact]
     public void CarrierRuleEngine_RejectsBlackoutDate()
     {
         var failures = new CarrierRuleEngine(Configuration).GetFailures(

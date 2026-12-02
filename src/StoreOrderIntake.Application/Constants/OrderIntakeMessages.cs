@@ -14,9 +14,9 @@ public static class OrderIntakeMessages
     public const string StaleOrderVersionFormat = "Version {0} is not newer than the current order version {1}.";
 
     public const string UnknownStoreFormat = "Unknown store '{0}'.";
-    public const string CarrierNotEnabledForStoreFormat = "Carrier '{0}' is not enabled for store '{1}'.";
-    public const string CarrierRulesMissingFormat = "Carrier '{0}' has no rule configuration.";
-    public const string CarrierBlackoutFormat = "Carrier '{0}' is unavailable on {1:yyyy-MM-dd}.";
+    public const string CarrierNotEnabledForStoreFormat = "CARRIER_UNAVAILABLE: carrier '{0}' is not enabled for store '{1}'.";
+    public const string CarrierRulesMissingFormat = "CARRIER_UNAVAILABLE: carrier '{0}' has no rule configuration.";
+    public const string CarrierBlackoutFormat = "CARRIER_UNAVAILABLE: carrier '{0}' is unavailable on {1:yyyy-MM-dd}.";
     public const string InvalidCarrierConfigurationFormat = "Carrier '{0}' has invalid pickup window or buffer configuration.";
     public const string ShipDateBeforeReceivedDateFormat = "Ship date {0:yyyy-MM-dd} is before the message received date at store '{1}'.";
     public const string PickupCutoffExceededFormat = "Order cannot be fulfilled and staged before the {0:HH:mm} pickup cutoff for carrier '{1}'.";

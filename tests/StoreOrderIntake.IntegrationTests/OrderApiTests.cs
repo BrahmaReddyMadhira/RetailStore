@@ -286,6 +286,26 @@ public sealed class OrderApiTests : IClassFixture<OrderApiFactory>
     }
 
     [Fact]
+    public async Task PostOrderMessage_RejectsCarrierNotAssignedToStore()
+    {
+        var message = new OrderMessage(
+            $"unassigned-carrier-{Guid.NewGuid():N}", "OrderCreated", $"UNASSIGNED-CARRIER-{Guid.NewGuid():N}", 1,
+            DateTimeOffset.Parse("2026-12-14T14:00:00Z"),
+            new OrderPayload("245", "LASTMILE", new DateOnly(2026, 12, 15), [new OrderItem("SKU-1", 1)]));
+
+        var response = await _client.PostAsJsonAsync("/orders/messages", message);
+
+        response.StatusCode.ShouldBe(HttpStatusCode.UnprocessableEntity);
+        var decision = await response.Content.ReadFromJsonAsync<OrderDecision>();
+        decision.ShouldNotBeNull();
+        decision.Status.ShouldBe(OrderDecisionStatus.Rejected);
+        decision.RejectionCodes.ShouldContain(OrderRejectionCodes.CarrierUnavailable);
+        var rejectionReason = decision.Reason;
+        rejectionReason.ShouldNotBeNull();
+        rejectionReason.ShouldContain(OrderRejectionCodes.CarrierUnavailable);
+    }
+
+    [Fact]
     public async Task PostOrderMessage_ReturnsAllApplicableRejectionCodes()
     {
         var message = new OrderMessage(
