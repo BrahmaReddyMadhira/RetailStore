@@ -34,6 +34,7 @@ public static class OrderEndpoints
 
         endpoints.MapGet("/health", () => Results.Ok(new { status = OrderIntakeMessages.HealthyStatus }));
         endpoints.MapCapacityReadEndpoints();
+        endpoints.MapOrderEventEndpoints();
         return endpoints;
     }
 }

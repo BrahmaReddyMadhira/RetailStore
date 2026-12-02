@@ -53,7 +53,9 @@ public static class InfrastructureRegistration
 
         services.AddDbContext<StoreOrderDbContext>(options => options.UseSqlite(sqliteConnection.ToString()));
         services.AddScoped<IOrderRepository, StoreOrderRepository>();
-        services.AddSingleton<IOrderEventPublisher, LoggingOrderEventPublisher>();
+        services.AddSingleton<InMemoryOrderEventBus>();
+        services.AddSingleton<IOrderEventPublisher>(provider => provider.GetRequiredService<InMemoryOrderEventBus>());
+        services.AddSingleton<IOrderEventSubscriber>(provider => provider.GetRequiredService<InMemoryOrderEventBus>());
         services.AddSingleton<IOrderMessageSource>(_ => new JsonOrderMessageSource(
             configuration["OrderMessagesPath"] ?? Path.Combine(AppContext.BaseDirectory, "data", "order-messages.json")));
         var enabledValue = configuration["OrderConsumer:Enabled"];

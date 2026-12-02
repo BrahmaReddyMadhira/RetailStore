@@ -33,7 +33,7 @@ public sealed class OrderIntakeService(
         var status = OrderDecisionStatus.Rejected;
         var reason = Validate(message);
         var rejectionCodes = new List<string>();
-        if (reason is null && current is not null && message.Version <= current.Version)
+        if (reason is null && current is { Status: OrderStatus.Accepted } && message.Version <= current.Version)
         {
             status = OrderDecisionStatus.Stale;
             reason = string.Format(CultureInfo.InvariantCulture, OrderIntakeMessages.StaleOrderVersionFormat,

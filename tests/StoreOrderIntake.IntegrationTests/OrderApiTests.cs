@@ -68,6 +68,70 @@ public sealed class OrderApiTests : IClassFixture<OrderApiFactory>
     }
 
     [Fact]
+    public async Task OrderEvents_ArePublishedToSseSubscribers()
+    {
+        using var cancellationSource = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        using var request = new HttpRequestMessage(HttpMethod.Get, "/events/orders");
+        using var eventResponse = await _client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationSource.Token);
+        eventResponse.StatusCode.ShouldBe(HttpStatusCode.OK);
+        eventResponse.Content.Headers.ContentType?.MediaType.ShouldBe("text/event-stream");
+
+        var acceptedMessageId = $"event-accepted-{Guid.NewGuid():N}";
+        var acceptedMessage = new OrderMessage(
+            acceptedMessageId, "OrderCreated", $"EVENT-ACCEPTED-{Guid.NewGuid():N}", 1,
+            DateTimeOffset.Parse("2026-12-13T14:00:00Z"),
+            new OrderPayload("101", "PARCEL", new DateOnly(2026, 12, 14), [new OrderItem("SKU-1", 1)]));
+        var acceptedResponse = await _client.PostAsJsonAsync("/orders/messages", acceptedMessage, cancellationSource.Token);
+        acceptedResponse.StatusCode.ShouldBe(HttpStatusCode.Accepted);
+
+        var rejectedMessageId = $"event-rejected-{Guid.NewGuid():N}";
+        var rejectedMessage = acceptedMessage with
+        {
+            MessageId = rejectedMessageId,
+            OrderId = $"EVENT-REJECTED-{Guid.NewGuid():N}",
+            Payload = acceptedMessage.Payload with { Items = [new OrderItem("SKU-1", 0)] }
+        };
+        var rejectedResponse = await _client.PostAsJsonAsync("/orders/messages", rejectedMessage, cancellationSource.Token);
+        rejectedResponse.StatusCode.ShouldBe(HttpStatusCode.UnprocessableEntity);
+
+        var observedEvents = await ReadEventsAsync(eventResponse, [acceptedMessageId, rejectedMessageId], cancellationSource.Token);
+        observedEvents[acceptedMessageId].ShouldBe("OrderAccepted");
+        observedEvents[rejectedMessageId].ShouldBe("OrderRejected");
+    }
+
+    [Fact]
+    public async Task RejectedFirstMessage_DoesNotAdvanceAuthoritativeOrderVersion()
+    {
+        var orderId = $"RETRY-VERSION-{Guid.NewGuid():N}";
+        var rejectedMessage = new OrderMessage(
+            $"invalid-first-{Guid.NewGuid():N}", "OrderCreated", orderId, 7,
+            DateTimeOffset.Parse("2026-12-13T14:00:00Z"),
+            new OrderPayload("101", "PARCEL", new DateOnly(2026, 12, 14), [new OrderItem("SKU-1", 0)]));
+
+        var rejectedResponse = await _client.PostAsJsonAsync("/orders/messages", rejectedMessage);
+        rejectedResponse.StatusCode.ShouldBe(HttpStatusCode.UnprocessableEntity);
+        var rejectedDecision = await rejectedResponse.Content.ReadFromJsonAsync<OrderDecision>();
+        rejectedDecision.ShouldNotBeNull();
+        rejectedDecision.Status.ShouldBe(OrderDecisionStatus.Rejected);
+
+        var correctedMessage = rejectedMessage with
+        {
+            MessageId = $"corrected-{Guid.NewGuid():N}",
+            Payload = rejectedMessage.Payload with { Items = [new OrderItem("SKU-1", 1)] }
+        };
+        var acceptedResponse = await _client.PostAsJsonAsync("/orders/messages", correctedMessage);
+        acceptedResponse.StatusCode.ShouldBe(HttpStatusCode.Accepted);
+        var acceptedDecision = await acceptedResponse.Content.ReadFromJsonAsync<OrderDecision>();
+        acceptedDecision.ShouldNotBeNull();
+        acceptedDecision.Status.ShouldBe(OrderDecisionStatus.Accepted);
+
+        var storedOrder = await _client.GetFromJsonAsync<StoreOrder>($"/orders/{orderId}");
+        storedOrder.ShouldNotBeNull();
+        storedOrder.Status.ShouldBe(OrderStatus.Accepted);
+        storedOrder.Version.ShouldBe(7);
+    }
+
+    [Fact]
     public async Task GetStoreCapacity_ReturnsResolvedCapacityLoadAndCarrierDeadlines()
     {
         var shipDate = new DateOnly(2026, 12, 10);
@@ -188,6 +252,40 @@ public sealed class OrderApiTests : IClassFixture<OrderApiFactory>
         var dbContext = scope.ServiceProvider.GetRequiredService<StoreOrderDbContext>();
         var processedMessage = await dbContext.ProcessedMessages.SingleAsync(message => message.MessageId == rejectedMessageId);
         processedMessage.RejectionCodes.ShouldContain(OrderRejectionCodes.NoOrderCapacity);
+    }
+
+    private static async Task<Dictionary<string, string>> ReadEventsAsync(
+        HttpResponseMessage response,
+        IReadOnlyCollection<string> messageIds,
+        CancellationToken cancellationToken)
+    {
+        var observed = new Dictionary<string, string>();
+        await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
+        using var reader = new StreamReader(stream);
+        string? eventType = null;
+        while (observed.Count < messageIds.Count)
+        {
+            var line = await reader.ReadLineAsync(cancellationToken);
+            if (line is null)
+            {
+                break;
+            }
+
+            if (line.StartsWith("event: ", StringComparison.Ordinal))
+            {
+                eventType = line[7..];
+            }
+            else if (line.StartsWith("data: ", StringComparison.Ordinal))
+            {
+                var decision = System.Text.Json.JsonSerializer.Deserialize<OrderDecision>(line[6..]);
+                if (decision is not null && messageIds.Contains(decision.MessageId))
+                {
+                    observed[decision.MessageId] = eventType ?? string.Empty;
+                }
+            }
+        }
+
+        return observed;
     }
 }
 
