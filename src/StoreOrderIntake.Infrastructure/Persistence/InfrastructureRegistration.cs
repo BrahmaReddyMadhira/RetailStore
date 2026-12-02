@@ -1,0 +1,82 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using StoreOrderIntake.Application.Abstractions;
+using StoreOrderIntake.Domain.Configuration;
+using StoreOrderIntake.Infrastructure.Messaging;
+using StoreOrderIntake.Infrastructure.Persistence;
+
+namespace StoreOrderIntake.Infrastructure;
+
+public static class InfrastructureRegistration
+{
+    public static IServiceCollection AddStoreOrderInfrastructure(this IServiceCollection services, IConfiguration configuration)
+    {
+        var configPath = configuration["CapacityConfigurationPath"] ?? Path.Combine(AppContext.BaseDirectory, "data", "capacity-config.json");
+        var capacityConfiguration = JsonSerializer.Deserialize<CapacityConfiguration>(File.ReadAllText(configPath), new JsonSerializerOptions
+        {
+            PropertyNameCaseInsensitive = true,
+            Converters = { new JsonStringEnumConverter() }
+        }) ?? throw new InvalidDataException($"Capacity configuration '{configPath}' is empty.");
+
+        if (capacityConfiguration.Stores.Count == 0 || capacityConfiguration.Carriers.Count == 0)
+        {
+            throw new InvalidDataException($"Capacity configuration '{configPath}' must define at least one store and one carrier.");
+        }
+
+        services.AddSingleton(capacityConfiguration);
+        var dataDirectory = FindDataDirectory();
+        var connectionString = configuration.GetConnectionString("Orders")
+            ?? $"Data Source={Path.Combine(dataDirectory, "store-orders.db")}";
+        if (!connectionString.Contains(":memory:", StringComparison.OrdinalIgnoreCase))
+        {
+            var dataSource = new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder(connectionString).DataSource;
+            var directory = Path.GetDirectoryName(Path.GetFullPath(dataSource));
+            if (!string.IsNullOrEmpty(directory))
+            {
+                Directory.CreateDirectory(directory);
+            }
+        }
+
+        services.AddDbContext<StoreOrderDbContext>(options => options.UseSqlite(connectionString));
+        services.AddScoped<IOrderRepository, StoreOrderRepository>();
+        services.AddSingleton<IOrderEventPublisher, LoggingOrderEventPublisher>();
+        services.AddSingleton<IOrderMessageSource>(_ => new JsonOrderMessageSource(
+            configuration["OrderMessagesPath"] ?? Path.Combine(AppContext.BaseDirectory, "data", "order-messages.json")));
+        var enabledValue = configuration["OrderConsumer:Enabled"];
+        if (enabledValue is not null && !bool.TryParse(enabledValue, out _))
+        {
+            throw new InvalidDataException("OrderConsumer:Enabled must be 'true' or 'false'.");
+        }
+
+        if (!bool.TryParse(enabledValue, out var consumerEnabled) || consumerEnabled)
+        {
+            if (!int.TryParse(configuration["OrderConsumer:PollSeconds"] ?? "30", out var pollSeconds) || pollSeconds <= 0)
+            {
+                throw new InvalidDataException("OrderConsumer:PollSeconds must be a positive integer.");
+            }
+
+            services.AddHostedService(provider => new OrderMessageConsumer(
+                provider.GetRequiredService<IServiceScopeFactory>(),
+                provider.GetRequiredService<Microsoft.Extensions.Logging.ILogger<OrderMessageConsumer>>(),
+                TimeSpan.FromSeconds(pollSeconds)));
+        }
+
+        return services;
+    }
+
+    private static string FindDataDirectory()
+    {
+        for (var directory = new DirectoryInfo(AppContext.BaseDirectory); directory is not null; directory = directory.Parent)
+        {
+            if (File.Exists(Path.Combine(directory.FullName, "StoreOrderIntake.sln")))
+            {
+                return Path.Combine(directory.FullName, "data");
+            }
+        }
+
+        return Path.Combine(AppContext.BaseDirectory, "data");
+    }
+}
