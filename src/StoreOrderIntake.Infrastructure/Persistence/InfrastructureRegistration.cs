@@ -1,9 +1,11 @@
+using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using StoreOrderIntake.Application.Abstractions;
+using StoreOrderIntake.Application.Constants;
 using StoreOrderIntake.Domain.Configuration;
 using StoreOrderIntake.Infrastructure.Messaging;
 using StoreOrderIntake.Infrastructure.Persistence;
@@ -19,11 +21,13 @@ public static class InfrastructureRegistration
         {
             PropertyNameCaseInsensitive = true,
             Converters = { new JsonStringEnumConverter() }
-        }) ?? throw new InvalidDataException($"Capacity configuration '{configPath}' is empty.");
+        }) ?? throw new InvalidDataException(string.Format(CultureInfo.InvariantCulture,
+            OrderIntakeMessages.EmptyCapacityConfigurationFormat, configPath));
 
         if (capacityConfiguration.Stores.Count == 0 || capacityConfiguration.Carriers.Count == 0)
         {
-            throw new InvalidDataException($"Capacity configuration '{configPath}' must define at least one store and one carrier.");
+            throw new InvalidDataException(string.Format(CultureInfo.InvariantCulture,
+                OrderIntakeMessages.IncompleteCapacityConfigurationFormat, configPath));
         }
 
         services.AddSingleton(capacityConfiguration);
@@ -48,14 +52,14 @@ public static class InfrastructureRegistration
         var enabledValue = configuration["OrderConsumer:Enabled"];
         if (enabledValue is not null && !bool.TryParse(enabledValue, out _))
         {
-            throw new InvalidDataException("OrderConsumer:Enabled must be 'true' or 'false'.");
+            throw new InvalidDataException(OrderIntakeMessages.InvalidConsumerEnabled);
         }
 
         if (!bool.TryParse(enabledValue, out var consumerEnabled) || consumerEnabled)
         {
             if (!int.TryParse(configuration["OrderConsumer:PollSeconds"] ?? "30", out var pollSeconds) || pollSeconds <= 0)
             {
-                throw new InvalidDataException("OrderConsumer:PollSeconds must be a positive integer.");
+                throw new InvalidDataException(OrderIntakeMessages.InvalidConsumerPollInterval);
             }
 
             services.AddHostedService(provider => new OrderMessageConsumer(

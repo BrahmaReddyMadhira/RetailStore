@@ -2,6 +2,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using StoreOrderIntake.Application.Abstractions;
+using StoreOrderIntake.Application.Constants;
 
 namespace StoreOrderIntake.Infrastructure.Messaging;
 
@@ -21,7 +22,7 @@ public sealed class OrderMessageConsumer(
             foreach (var message in messages)
             {
                 var decision = await intakeService.ProcessAsync(message, stoppingToken);
-                logger.LogInformation("Consumed order message {MessageId} with decision {Status}", message.MessageId, decision.Status);
+                logger.LogInformation(OrderIntakeMessages.OrderConsumedLog, message.MessageId, decision.Status);
             }
 
             await Task.Delay(pollInterval, stoppingToken);
