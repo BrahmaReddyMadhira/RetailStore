@@ -1,0 +1,113 @@
+﻿@page "/"
+@rendermode InteractiveServer
+@using System.Text.Json
+@using StoreOrderIntake.Dashboard.Models
+@using StoreOrderIntake.Dashboard.Services
+@inject CapacityApiClient CapacityApi
+
+<PageTitle>Store capacity</PageTitle>
+
+<main class="dashboard">
+    <header class="page-header">
+        <div>
+            <p class="eyebrow">STORE OPERATIONS</p>
+            <h1>Capacity overview</h1>
+            <p class="subtitle">Compare accepted workload with the configured store limits.</p>
+        </div>
+        <span class="live-badge"><span></span> LIVE DATA</span>
+    </header>
+
+    <section class="filters" aria-label="Capacity filters">
+        <label>
+            <span>Store</span>
+            <select @bind="SelectedStoreId">
+                <option value="101">Store 101</option>
+                <option value="245">Store 245</option>
+            </select>
+        </label>
+        <label>
+            <span>Ship date</span>
+            <input type="date" @bind="SelectedDate" />
+        </label>
+        <button class="refresh-button" @onclick="LoadCapacityAsync" disabled="IsLoading">
+            @(IsLoading ? "Loading..." : "Refresh")
+        </button>
+    </section>
+
+    @if (ErrorMessage is not null)
+    {
+        <div class="error-message" role="alert">@ErrorMessage</div>
+    }
+    else if (IsLoading && Capacity is null)
+    {
+        <div class="loading-panel" role="status">Loading store capacity...</div>
+    }
+    else if (Capacity is not null)
+    {
+        <section class="summary-row" aria-label="Capacity summary">
+            <div class="summary-card">
+                <span class="summary-label">CAPACITY SOURCE</span>
+                <strong>@Capacity.Source.Type</strong>
+                <span class="summary-note">Effective @Capacity.Source.EffectiveFrom?.ToString("MMM d, yyyy")</span>
+            </div>
+            <div class="summary-card">
+                <span class="summary-label">STORE TIME ZONE</span>
+                <strong>@Capacity.TimeZone</strong>
+                <span class="summary-note">Ship date @Capacity.Date.ToString("MMM d, yyyy")</span>
+            </div>
+            <div class="summary-card">
+                <span class="summary-label">ORDER UTILIZATION</span>
+                <strong>@Percent(Capacity.Committed.Orders, Capacity.Capacity.MaxOrders)%</strong>
+                <span class="summary-note">@Capacity.Remaining.Orders orders remaining</span>
+            </div>
+        </section>
+
+        <section class="capacity-grid" aria-label="Committed capacity">
+            <CapacityCard Title="Orders" Committed="Capacity.Committed.Orders" Limit="Capacity.Capacity.MaxOrders" Remaining="Capacity.Remaining.Orders" Unit="orders" />
+            <CapacityCard Title="Items" Committed="Capacity.Committed.Items" Limit="Capacity.Capacity.MaxItems" Remaining="Capacity.Remaining.Items" Unit="items" />
+        </section>
+
+        @if (Capacity.Source.Reason is not null)
+        {
+            <p class="source-reason">Capacity note: @Capacity.Source.Reason</p>
+        }
+        <p class="updated-note">Showing accepted orders only. Last refreshed @LastUpdatedLocal?.ToString("h:mm:ss tt").</p>
+    }
+</main>
+
+@code {
+    private string SelectedStoreId { get; set; } = "101";
+    private DateOnly SelectedDate { get; set; } = DateOnly.FromDateTime(DateTime.Today);
+    private StoreCapacityResponse? Capacity { get; set; }
+    private bool IsLoading { get; set; }
+    private string? ErrorMessage { get; set; }
+    private DateTime? LastUpdatedLocal { get; set; }
+
+    protected override Task OnInitializedAsync() => LoadCapacityAsync();
+
+    private async Task LoadCapacityAsync()
+    {
+        IsLoading = true;
+        ErrorMessage = null;
+        try
+        {
+            Capacity = await CapacityApi.GetStoreCapacityAsync(SelectedStoreId, SelectedDate);
+            LastUpdatedLocal = DateTime.Now;
+        }
+        catch (Exception exception) when (exception is HttpRequestException or InvalidOperationException or InvalidDataException or JsonException)
+        {
+            Capacity = null;
+            ErrorMessage = exception is HttpRequestException
+                ? "Could not reach the Order Intake API. Check that it is running and that OrderIntakeApi:BaseUrl is correct."
+                : exception.Message;
+        }
+        finally
+        {
+            IsLoading = false;
+        }
+    }
+
+    private static int Percent(long committed, long limit) => limit <= 0
+        ? 0
+        : (int)Math.Clamp(Math.Round(committed * 100d / limit), 0, 100);
+}
