@@ -1,0 +1,28 @@
+<article class="capacity-card">
+	<div class="card-heading">
+		<div>
+			<p class="card-label">COMMITTED @Title.ToUpperInvariant()</p>
+			<h2>@Committed.ToString("N0") <span>/ @Limit.ToString("N0")</span></h2>
+		</div>
+		<span class="utilization">@Percent% used</span>
+	</div>
+	<div class="progress-track" role="progressbar" aria-label="@Title capacity used" aria-valuemin="0" aria-valuemax="@Limit" aria-valuenow="@Committed">
+		<div class="progress-value" style="width: @Percent%"></div>
+	</div>
+	<div class="card-footer">
+		<span>@Committed.ToString("N0") committed</span>
+		<strong>@Remaining.ToString("N0") @Unit remaining</strong>
+	</div>
+</article>
+
+@code {
+	[Parameter, EditorRequired] public string Title { get; set; } = string.Empty;
+	[Parameter] public long Committed { get; set; }
+	[Parameter] public long Limit { get; set; }
+	[Parameter] public long Remaining { get; set; }
+	[Parameter, EditorRequired] public string Unit { get; set; } = string.Empty;
+
+	private int Percent => Limit <= 0
+		? 0
+		: (int)Math.Clamp(Math.Round(Committed * 100d / Limit), 0, 100);
+}

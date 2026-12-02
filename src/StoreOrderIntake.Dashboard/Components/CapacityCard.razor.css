@@ -1,0 +1,67 @@
+.capacity-card {
+    padding: 1.4rem;
+    border: 1px solid #e3e9f1;
+    border-radius: 14px;
+    background: #fff;
+    box-shadow: 0 8px 24px rgb(22 43 77 / 4%);
+}
+
+.card-heading, .card-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+}
+
+.card-label {
+    margin: 0 0 .4rem;
+    color: #68778d;
+    font-size: .72rem;
+    font-weight: 700;
+    letter-spacing: .1em;
+}
+
+h2 {
+    margin: 0;
+    font-size: 2rem;
+}
+
+h2 span {
+    color: #8591a3;
+    font-size: 1.1rem;
+    font-weight: 500;
+}
+
+.utilization {
+    padding: .4rem .6rem;
+    border-radius: 7px;
+    background: #edf3fd;
+    color: #2355a6;
+    font-size: .8rem;
+    font-weight: 650;
+    white-space: nowrap;
+}
+
+.progress-track {
+    height: 10px;
+    margin: 1.5rem 0 .85rem;
+    overflow: hidden;
+    border-radius: 999px;
+    background: #edf0f5;
+}
+
+.progress-value {
+    height: 100%;
+    border-radius: inherit;
+    background: linear-gradient(90deg, #3976d2, #39a98a);
+    transition: width .25s ease;
+}
+
+.card-footer {
+    color: #68778d;
+    font-size: .82rem;
+}
+
+.card-footer strong {
+    color: #172b4d;
+}
