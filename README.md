@@ -21,11 +21,11 @@ dotnet test StoreOrderIntake.sln
 dotnet run --project src/StoreOrderIntake.Api
 ```
 
-The API exposes `GET /health`, `POST /orders/messages`, and `GET /orders/{orderId}`. In Development, browse the interactive Swagger UI at `/swagger` (OpenAPI JSON at `/swagger/v1/swagger.json`). The hosted consumer reads the JSON fixture at startup and polls it every 30 seconds; repeated reads are idempotent by message ID. Set `OrderConsumer:Enabled=false` to disable polling. SQLite defaults to `data/store-orders.db`, and EF migrations run at startup. The connection string default is in `src/StoreOrderIntake.Api/appsettings.json`; use ASP.NET Core User Secrets for per-developer overrides, for example `dotnet user-secrets set "ConnectionStrings:Orders" "Data Source=store-orders.db" --project src/StoreOrderIntake.Api`. JSON paths and poll interval can also be overridden with ASP.NET Core configuration.
+The API exposes `GET /health`, `POST /orders/messages`, and `GET /orders/{orderId}`. In Development, browse the interactive Swagger UI at `/swagger` (OpenAPI JSON at `/swagger/v1/swagger.json`). Services use the built-in `Microsoft.Extensions.Logging` pipeline and log to the configured ASP.NET Core providers. Unit and API end-to-end tests use Shouldly. The hosted consumer reads the JSON fixture at startup and polls it every 30 seconds; repeated reads are idempotent by message ID. Set `OrderConsumer:Enabled=false` to disable polling. SQLite defaults to `data/store-orders.db`, and EF migrations run at startup. The connection string default is in `src/StoreOrderIntake.Api/appsettings.json`; use ASP.NET Core User Secrets for per-developer overrides, for example `dotnet user-secrets set "ConnectionStrings:Orders" "Data Source=store-orders.db" --project src/StoreOrderIntake.Api`. JSON paths and poll interval can also be overridden with ASP.NET Core configuration.
 
 ## Business logic
 
-Messages with previously processed IDs are duplicates; a version less than or equal to the latest order version is stale. Carrier/store eligibility, blackout dates, and same-day fulfillment/staging cutoff are checked before capacity. Capacity uses the latest effective schedule or a date override; a shut-off takes precedence over an override. Accepted orders alone consume capacity, and an update excludes the existing order from its own capacity calculation. Rejected updates are audited without replacing an earlier accepted order.
+Messages with previously processed IDs are duplicates; a version less than or equal to the latest order version is stale. Carrier/store eligibility, blackout dates, and the fulfillment cutoff are checked before capacity. The fulfillment cutoff is pickup-window start minus the fulfillment buffer in store-local time; the staging buffer does not move this cutoff. Capacity uses the latest effective schedule or a date override; a shut-off takes precedence over an override. Accepted orders alone consume capacity, and an update excludes the existing order from its own capacity calculation. Rejected updates are audited without replacing an earlier accepted order.
 
 ## Azure architecture (reference)
 
@@ -46,6 +46,6 @@ flowchart LR
 
 - `maxItems` represents total unit quantity, not distinct SKU lines.
 - A store shut-off is stronger than a dated capacity override; carrier blackouts independently block shipments.
-- Same-day orders must be ready by the start of the pickup window after fulfillment and staging buffers. Earlier submissions have no same-day cutoff.
+- An order is rejected if its local `sentAt` is later than pickup-window start minus the fulfillment buffer; an order exactly at cutoff is allowed. The staging deadline is separate and does not change order acceptance cutoff.
 - An update may be the first event observed; later lower/equal versions cannot overwrite it.
 - SQLite is suitable for local development and a single instance, not multi-replica production. The JSON poller and log publisher are demo adapters. Production should use durable messaging, a managed database, and a transactional outbox.

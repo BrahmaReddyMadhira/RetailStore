@@ -48,14 +48,12 @@ public sealed class CarrierRuleEngine(CapacityConfiguration configuration) : ICa
                 message.Payload.ShipDate, store.StoreId);
         }
 
-        if (DateOnly.FromDateTime(receivedAtLocal.DateTime) == message.Payload.ShipDate)
+        var cutoffLocal = message.Payload.ShipDate.ToDateTime(carrier.PickupWindow.Start)
+            .AddMinutes(-carrier.FulfillmentBufferMinutes);
+        if (receivedAtLocal.DateTime > cutoffLocal)
         {
-            var readyAt = receivedAtLocal.TimeOfDay + TimeSpan.FromMinutes(carrier.FulfillmentBufferMinutes + carrier.StagingBufferMinutes);
-            if (readyAt > carrier.PickupWindow.Start.ToTimeSpan())
-            {
-                return string.Format(CultureInfo.InvariantCulture, OrderIntakeMessages.PickupCutoffExceededFormat,
-                    carrier.PickupWindow.Start, carrier.CarrierCode);
-            }
+            return string.Format(CultureInfo.InvariantCulture, OrderIntakeMessages.PickupCutoffExceededFormat,
+                TimeOnly.FromDateTime(cutoffLocal), carrier.CarrierCode);
         }
 
         return null;

@@ -7,6 +7,7 @@ using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Shouldly;
 using StoreOrderIntake.Application.Abstractions;
 using StoreOrderIntake.Domain.Orders;
 using StoreOrderIntake.Infrastructure.Persistence;
@@ -29,29 +30,66 @@ public sealed class OrderApiTests : IClassFixture<OrderApiFactory>
 
         var response = await _client.PostAsJsonAsync("/orders/messages", message);
 
-        Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
+        response.StatusCode.ShouldBe(HttpStatusCode.Accepted);
         var decision = await response.Content.ReadFromJsonAsync<OrderDecision>();
-        Assert.Equal(OrderDecisionStatus.Accepted, decision?.Status);
+        decision.ShouldNotBeNull();
+        decision.Status.ShouldBe(OrderDecisionStatus.Accepted);
 
         var persistedOrder = await _client.GetFromJsonAsync<StoreOrder>("/orders/OI-100");
-        Assert.Equal(2, persistedOrder?.TotalQuantity);
+        persistedOrder.ShouldNotBeNull();
+        persistedOrder.TotalQuantity.ShouldBe(2);
 
         var duplicateResponse = await _client.PostAsJsonAsync("/orders/messages", message);
-        Assert.Equal(HttpStatusCode.OK, duplicateResponse.StatusCode);
+        duplicateResponse.StatusCode.ShouldBe(HttpStatusCode.OK);
         var duplicateDecision = await duplicateResponse.Content.ReadFromJsonAsync<OrderDecision>();
-        Assert.Equal(OrderDecisionStatus.Duplicate, duplicateDecision?.Status);
+        duplicateDecision.ShouldNotBeNull();
+        duplicateDecision.Status.ShouldBe(OrderDecisionStatus.Duplicate);
 
         var staleMessage = message with { MessageId = "integration-stale", Version = 1 };
         var staleResponse = await _client.PostAsJsonAsync("/orders/messages", staleMessage);
-        Assert.Equal(HttpStatusCode.OK, staleResponse.StatusCode);
+        staleResponse.StatusCode.ShouldBe(HttpStatusCode.OK);
         var staleDecision = await staleResponse.Content.ReadFromJsonAsync<OrderDecision>();
-        Assert.Equal(OrderDecisionStatus.Stale, staleDecision?.Status);
+        staleDecision.ShouldNotBeNull();
+        staleDecision.Status.ShouldBe(OrderDecisionStatus.Stale);
 
         var swaggerUiResponse = await _client.GetAsync("/swagger/index.html");
-        Assert.Equal(HttpStatusCode.OK, swaggerUiResponse.StatusCode);
+        swaggerUiResponse.StatusCode.ShouldBe(HttpStatusCode.OK);
         var swaggerDocumentResponse = await _client.GetAsync("/swagger/v1/swagger.json");
-        Assert.Equal(HttpStatusCode.OK, swaggerDocumentResponse.StatusCode);
-        Assert.Contains("/orders/messages", await swaggerDocumentResponse.Content.ReadAsStringAsync());
+        swaggerDocumentResponse.StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await swaggerDocumentResponse.Content.ReadAsStringAsync()).ShouldContain("/orders/messages");
+    }
+
+    [Fact]
+    public async Task PostingOrders_EnforcesCapacityAndPersistsAcceptedAndRejectedStates()
+    {
+        var orderIds = Enumerable.Range(1, 4)
+            .Select(index => $"E2E-{Guid.NewGuid():N}-{index}")
+            .ToArray();
+
+        for (var index = 0; index < orderIds.Length; index++)
+        {
+            var message = new OrderMessage(
+                $"e2e-{Guid.NewGuid():N}", "OrderCreated", orderIds[index], 1,
+                DateTimeOffset.Parse("2026-11-29T14:00:00Z"),
+                new OrderPayload("101", "PARCEL", new DateOnly(2026, 11, 30), [new OrderItem("SKU-1", 1)]));
+
+            var response = await _client.PostAsJsonAsync("/orders/messages", message);
+            var expectedStatus = index < 3 ? HttpStatusCode.Accepted : HttpStatusCode.UnprocessableEntity;
+            response.StatusCode.ShouldBe(expectedStatus);
+
+            var decision = await response.Content.ReadFromJsonAsync<OrderDecision>();
+            decision.ShouldNotBeNull();
+            decision.Status.ShouldBe(index < 3 ? OrderDecisionStatus.Accepted : OrderDecisionStatus.Rejected);
+        }
+
+        var acceptedOrder = await _client.GetFromJsonAsync<StoreOrder>($"/orders/{orderIds[0]}");
+        acceptedOrder.ShouldNotBeNull();
+        acceptedOrder.Status.ShouldBe(OrderStatus.Accepted);
+
+        var rejectedOrder = await _client.GetFromJsonAsync<StoreOrder>($"/orders/{orderIds[3]}");
+        rejectedOrder.ShouldNotBeNull();
+        rejectedOrder.Status.ShouldBe(OrderStatus.Rejected);
+        rejectedOrder.RejectionReason.ShouldContain("order capacity");
     }
 }
 

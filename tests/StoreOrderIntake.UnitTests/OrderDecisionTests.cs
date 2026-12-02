@@ -1,4 +1,5 @@
 using Microsoft.Extensions.Logging.Abstractions;
+using Shouldly;
 using StoreOrderIntake.Application.Services;
 using StoreOrderIntake.Domain.Configuration;
 using StoreOrderIntake.Domain.Orders;
@@ -60,8 +61,8 @@ public sealed class OrderDecisionTests
 
         var result = new CapacityResolver(config, NullLogger<CapacityResolver>.Instance).Resolve("101", new DateOnly(2026, 11, 24));
 
-        Assert.False(result.IsAvailable);
-        Assert.Contains("Ice", result.Reason);
+        result.IsAvailable.ShouldBeFalse();
+        result.Reason.ShouldContain("Ice");
     }
 
     [Fact]
@@ -77,7 +78,8 @@ public sealed class OrderDecisionTests
 
         var reason = engine.GetRejectionReason(Message("O-4", "m-4", "2026-11-23", "2026-11-22T14:00:00Z"), accepted);
 
-        Assert.Contains("order capacity", reason, StringComparison.OrdinalIgnoreCase);
+        reason.ShouldNotBeNull();
+        reason.ShouldContain("order capacity");
     }
 
     [Fact]
@@ -93,7 +95,7 @@ public sealed class OrderDecisionTests
 
         var reason = engine.GetRejectionReason(Message("O-1", "m-2", "2026-11-23", "2026-11-22T14:00:00Z", 12), [current]);
 
-        Assert.Null(reason);
+        reason.ShouldBeNull();
     }
 
     [Fact]
@@ -102,16 +104,36 @@ public sealed class OrderDecisionTests
         var reason = new CarrierRuleEngine(Configuration).GetRejectionReason(
             Message("O-1", "m-1", "2026-11-26", "2026-11-25T14:00:00Z"));
 
-        Assert.Contains("unavailable", reason, StringComparison.OrdinalIgnoreCase);
+        reason.ShouldNotBeNull();
+        reason.ShouldContain("unavailable");
     }
 
     [Fact]
-    public void CarrierRuleEngine_RejectsLateSameDayOrder()
+    public void CarrierRuleEngine_AcceptsSameDayOrderBeforeFulfillmentCutoffEvenInsideStagingBuffer()
     {
         var reason = new CarrierRuleEngine(Configuration).GetRejectionReason(
-            Message("O-1", "m-1", "2026-11-24", "2026-11-24T16:30:00Z"));
+            Message("O-1", "m-1", "2026-11-24", "2026-11-24T15:45:00Z"));
 
-        Assert.Contains("cutoff", reason, StringComparison.OrdinalIgnoreCase);
+        reason.ShouldBeNull();
+    }
+
+    [Fact]
+    public void CarrierRuleEngine_AcceptsOrderExactlyAtFulfillmentCutoff()
+    {
+        var reason = new CarrierRuleEngine(Configuration).GetRejectionReason(
+            Message("O-1", "m-1", "2026-11-24", "2026-11-24T16:00:00Z"));
+
+        reason.ShouldBeNull();
+    }
+
+    [Fact]
+    public void CarrierRuleEngine_RejectsOrderAfterFulfillmentCutoff()
+    {
+        var reason = new CarrierRuleEngine(Configuration).GetRejectionReason(
+            Message("O-1", "m-1", "2026-11-24", "2026-11-24T16:01:00Z"));
+
+        reason.ShouldNotBeNull();
+        reason.ShouldContain("cutoff");
     }
 
     private static OrderDecisionEngine CreateEngine() =>

@@ -1,3 +1,4 @@
+using Shouldly;
 using StoreOrderIntake.Infrastructure.Messaging;
 
 namespace StoreOrderIntake.UnitTests;
@@ -15,7 +16,7 @@ public sealed class OrderMessageSourceTests
 
             var messages = await new JsonOrderMessageSource(path).ReadAsync(CancellationToken.None);
 
-            Assert.Equal(2, messages.Single().Payload.Items.Single().Quantity);
+            messages.Single().Payload.Items.Single().Quantity.ShouldBe(2);
         }
         finally
         {
